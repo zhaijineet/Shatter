@@ -1,0 +1,81 @@
+package net.zhaiji.shatter.client.screen;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.layouts.GridLayout;
+import net.minecraft.network.chat.Component;
+import net.zhaiji.shatter.client.event.ClientEventHandler;
+import net.zhaiji.shatter.client.scale.ScaleRules;
+
+import java.util.List;
+import java.util.function.IntConsumer;
+import java.util.stream.IntStream;
+
+public final class ScaleOptions {
+    private final Minecraft minecraft = Minecraft.getInstance();
+    private final Sizes sizes = new Sizes(this.minecraft);
+    private final CycleButton<Integer> guiSize;
+    private final CycleButton<Integer> hudSize;
+
+    public ScaleOptions(GridLayout.RowHelper rows) {
+        int current = this.minecraft.options.guiScale().get();
+        ScaleRules.initializeHud(current);
+        this.guiSize = rows.addChild(this.sizes.button(false, current, value -> {
+            ScaleRules.initializeHud(this.minecraft.options.guiScale().get());
+            this.minecraft.options.guiScale().set(value);
+            this.minecraft.options.save();
+        }));
+        this.hudSize = rows.addChild(this.sizes.button(true, ScaleRules.hudSize(), value -> {
+            ScaleRules.setHudSize(value);
+            ClientEventHandler.refresh(this.minecraft);
+        }));
+    }
+
+    public void refresh() {
+        this.sizes.update(this.minecraft);
+        this.guiSize.setValue(this.sizes.clamp(this.minecraft.options.guiScale().get()));
+        this.hudSize.setValue(this.sizes.clamp(ScaleRules.hudSize()));
+    }
+
+    static CycleButton<Integer> sizeButton(Minecraft minecraft, boolean hud, int current, IntConsumer onChange) {
+        return new Sizes(minecraft).button(hud, current, onChange);
+    }
+
+    private static final class Sizes implements CycleButton.ValueListSupplier<Integer> {
+        private List<Integer> values = List.of();
+
+        private Sizes(Minecraft minecraft) {
+            this.update(minecraft);
+        }
+
+        private void update(Minecraft minecraft) {
+            int maximum = minecraft.getWindow().calculateScale(0, minecraft.isEnforceUnicode());
+            if (this.values.size() != maximum + 1) {
+                this.values = IntStream.rangeClosed(0, maximum).boxed().toList();
+            }
+        }
+
+        private int clamp(int value) {
+            return Math.clamp(value, 0, this.values.getLast());
+        }
+
+        private CycleButton<Integer> button(boolean hud, int current, IntConsumer onChange) {
+            Component label = Component.translatable(hud ? "shatter.scale.hud_size" : "shatter.scale.gui_size");
+            return CycleButton.<Integer>builder(value -> value == 0
+                            ? Component.translatable("options.guiScale.auto") : Component.literal(value.toString()))
+                    .withValues(this)
+                    .withInitialValue(this.clamp(current))
+                    .create(label, (button, value) -> onChange.accept(value));
+        }
+
+        @Override
+        public List<Integer> getSelectedList() {
+            return this.values;
+        }
+
+        @Override
+        public List<Integer> getDefaultList() {
+            return this.values;
+        }
+    }
+}
