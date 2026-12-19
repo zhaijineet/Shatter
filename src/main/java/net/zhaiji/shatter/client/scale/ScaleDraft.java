@@ -1,5 +1,6 @@
 package net.zhaiji.shatter.client.scale;
 
+import net.zhaiji.shatter.client.EditHistory;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +22,10 @@ public final class ScaleDraft {
     private final int originalHudSize;
     private int guiSize;
     private int hudSize;
+    private final EditHistory history = new EditHistory();
+    private Snapshot dragStart;
+
+    private record Snapshot(String target, Map<String, ScaleValue> values, Map<String, Double> remembered, int guiSize, int hudSize) {}
 
     ScaleDraft(ScreenIdentity screen, RuleSet rules, double guiMultiplier, double hudMultiplier, int guiSize, int hudSize) {
         this.screen = screen;
@@ -77,8 +82,13 @@ public final class ScaleDraft {
     }
 
     public void set(String key, double multiplier) {
-        if (targets.contains(key) && RuleSet.validMultiplier(multiplier)) {
-            values.put(key, new ScaleValue(multiplier));
+        if (!targets.contains(key) || !RuleSet.validMultiplier(multiplier)) {
+            return;
+        }
+        ScaleValue next = new ScaleValue(multiplier);
+        if (!next.equals(values.get(key))) {
+            beforeEdit(key);
+            values.put(key, next);
             remembered.remove(key);
         }
     }
@@ -88,26 +98,25 @@ public final class ScaleDraft {
     }
 
     public void setMode(String key, Mode mode) {
-        if (!targets.contains(key) || ScreenIdentity.global(key) || mode == Mode.GLOBAL && !canFollowGlobal(key)) {
+        if (!targets.contains(key) || ScreenIdentity.global(key) || mode == mode(key) || mode == Mode.GLOBAL && !canFollowGlobal(key)) {
             return;
         }
-        switch (mode) {
-            case FOLLOW -> follow(key);
-            case GLOBAL -> {
-                follow(key);
-                values.put(key, ScaleValue.GLOBAL);
-            }
-            case INDEPENDENT -> separate(key);
+        if (mode == Mode.INDEPENDENT) {
+            separate(key);
+            return;
+        }
+        beforeEdit(key);
+        ScaleValue value = values.remove(key);
+        if (value != null && !value.global()) {
+            remembered.put(key, value.multiplier());
+        }
+        if (mode == Mode.GLOBAL) {
+            values.put(key, ScaleValue.GLOBAL);
         }
     }
 
     void follow(String key) {
-        if (!ScreenIdentity.global(key) && explicit(key)) {
-            ScaleValue value = values.remove(key);
-            if (!value.global()) {
-                remembered.put(key, value.multiplier());
-            }
-        }
+        setMode(key, Mode.FOLLOW);
     }
 
     void separate(String key) {
@@ -121,14 +130,62 @@ public final class ScaleDraft {
     }
 
     public void setSize(boolean hud, int size) {
-        if (size < 0 || hud != (screen == ScreenIdentity.HUD)) {
+        if (size < 0 || hud != (screen == ScreenIdentity.HUD) || size == size(hud)) {
             return;
         }
+        beforeEdit(null);
         if (hud) {
             hudSize = size;
         } else {
             guiSize = size;
         }
+    }
+
+    private Snapshot snapshot(String target) {
+        return new Snapshot(target, Map.copyOf(values), Map.copyOf(remembered), guiSize, hudSize);
+    }
+
+    private void restore(Snapshot snapshot) {
+        values.clear();
+        values.putAll(snapshot.values());
+        remembered.clear();
+        remembered.putAll(snapshot.remembered());
+        guiSize = snapshot.guiSize();
+        hudSize = snapshot.hudSize();
+    }
+
+    private void beforeEdit(String target) {
+        if (dragStart == null) {
+            recordEdit(snapshot(target));
+        }
+    }
+
+    private void recordEdit(Snapshot before) {
+        history.record(before.target(), before, () -> snapshot(before.target()), this::restore);
+    }
+
+    public void beginDrag(String target) {
+        dragStart = snapshot(target);
+    }
+
+    public void endDrag(boolean commit) {
+        if (dragStart == null) {
+            return;
+        }
+        if (!commit) {
+            restore(dragStart);
+        } else if (!dragStart.equals(snapshot(dragStart.target()))) {
+            recordEdit(dragStart);
+        }
+        dragStart = null;
+    }
+
+    public Optional<String> undo() {
+        return dragStart == null ? history.undo() : Optional.empty();
+    }
+
+    public Optional<String> redo() {
+        return dragStart == null ? history.redo() : Optional.empty();
     }
 
     public boolean changed() {

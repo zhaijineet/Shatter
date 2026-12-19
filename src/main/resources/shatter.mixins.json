@@ -16,9 +16,13 @@
   },
   "client": [
     "AbstractSliderButtonAccessor",
+    "ChatScreenMixin",
     "ClientHooksAccessor",
     "ClientHooksMixin",
     "GameRendererMixin",
+    "GuiChatMixin",
+    "GuiGraphicsMixin",
+    "GuiLayerManagerMixin",
     "InventoryScreenMixin",
     "JeiMouseUtilMixin",
     "KeyboardHandlerMixin",

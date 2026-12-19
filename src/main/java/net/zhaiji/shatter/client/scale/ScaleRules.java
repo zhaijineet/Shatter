@@ -5,6 +5,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforgespi.language.IModFileInfo;
+import net.zhaiji.shatter.client.hud.HudLayout;
+import net.zhaiji.shatter.client.hud.HudRuntime;
 import net.zhaiji.shatter.config.ShatterClientConfig;
 
 import javax.annotation.Nullable;
@@ -27,6 +29,7 @@ public final class ScaleRules {
 
     public static void reload() {
         rules = new RuleSet(ShatterClientConfig.SPEC.isLoaded() ? ShatterClientConfig.SCREEN_SCALES.get() : List.of());
+        HudRuntime.reload();
     }
 
     public static void initializeHud(int vanillaOption) {
@@ -83,6 +86,25 @@ public final class ScaleRules {
 
     public static void save(ScaleDraft draft) {
         save(draft.changes(), draft.hudSizeChanged() ? draft.size(true) : -1);
+    }
+
+    public static boolean saveLayout(HudLayout layout) {
+        if (!ShatterClientConfig.SPEC.isLoaded()) {
+            return false;
+        }
+        List<String> entries = layout.entries();
+        boolean changed = !entries.equals(ShatterClientConfig.HUD_LAYOUT.get());
+        if (changed) {
+            ShatterClientConfig.HUD_LAYOUT.set(entries);
+        }
+        if (layout.snapping() != ShatterClientConfig.HUD_SNAP.get()) {
+            ShatterClientConfig.HUD_SNAP.set(layout.snapping());
+            changed = true;
+        }
+        if (changed) {
+            ShatterClientConfig.SPEC.save();
+        }
+        return true;
     }
 
     public static void save(String key, Double multiplier) {

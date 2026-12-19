@@ -47,7 +47,10 @@ final class ScaleLabels {
                 yield text("mod", name);
             }
             case "package" -> text("package", key.substring("package:".length()));
-            case "parent" -> Component.literal(RuleNames.parent(draft.targets(), key));
+            case "parent" -> {
+                String label = screenLabel(key, "parent");
+                yield label.equals("parent") ? Component.literal(RuleNames.parent(draft.targets(), key)) : text(label);
+            }
             default -> text(screenLabel(key, "screen"));
         };
     }
@@ -80,24 +83,8 @@ final class ScaleLabels {
         };
     }
 
-    static Component modeHint(ScaleDraft draft, String key) {
-        if (draft.mode(key) == Mode.FOLLOW && draft.canFollowGlobal(key)) {
-            return text("global_only.tooltip", percent(draft, "gui") + "%");
-        }
-        if (draft.mode(key) == Mode.INDEPENDENT) {
-            String source = draft.fallback(key);
-            return text("follow.tooltip", name(draft, source), percent(draft, source) + "%");
-        }
-        return draft.remembered(key)
-                .map(multiplier -> text("restore.tooltip", Math.round(multiplier * 100) + "%"))
-                .orElseGet(() -> text("separate.tooltip", percent(draft, key) + "%"));
-    }
-
     static Component details(ScaleDraft draft, String key, Font font) {
         String scope = scope(draft, key);
-        if (global(key)) {
-            return text("scope." + scope);
-        }
         var details = Component.empty();
         if (scope.equals("parent")) {
             String label = screenLabel(key, "parent");

@@ -1,5 +1,7 @@
 package net.zhaiji.shatter.client.scale;
 
+import net.zhaiji.shatter.client.hud.HudHistory;
+import net.zhaiji.shatter.client.hud.HudLayout;
 import net.zhaiji.shatter.client.scale.ScaleDraft.Mode;
 
 import java.util.ArrayList;
@@ -23,6 +25,7 @@ public final class RuleTests {
         sharingAndFallback();
         draftPriority();
         rememberIndependentValues();
+        history();
         followGlobal();
         globalSessions();
         multipleGuiTargets();
@@ -192,6 +195,83 @@ public final class RuleTests {
         expect(1.0, reopened.value(child));
         ScaleDraft cancelled = new ScaleDraft(screen, new RuleSet(saved), 1.0, 0.75, 2, 1);
         expect(0.85246813579, cancelled.value(child));
+    }
+
+    private static void history() {
+        String child = Child.class.getName();
+        String parent = Parent.class.getName();
+        ScreenIdentity screen = ScreenIdentity.of(Child.class, Base.class, "example", false);
+        ScaleDraft draft = new ScaleDraft(screen, new RuleSet(List.of(parent + "=0.85")), 1.1, 0.75, 3, 2);
+        draft.beginDrag(child);
+        draft.set(child, 1.25);
+        draft.set(child, 1.5);
+        draft.set(child, 1.75);
+        draft.endDrag(true);
+        expect(child, draft.undo().orElseThrow());
+        expect(Mode.FOLLOW, draft.mode(child));
+        expect(parent, draft.match());
+        expect(false, draft.changed());
+        draft.beginDrag(child);
+        draft.set(child, 2.0);
+        draft.endDrag(false);
+        expect(false, draft.changed());
+        expect(child, draft.redo().orElseThrow());
+        expect(1.75, draft.value(child));
+
+        draft.setMode(child, Mode.GLOBAL);
+        draft.setSize(false, 0);
+        draft.set("gui", 1.4);
+        expect(1.4, draft.value(child));
+        expect("gui", draft.undo().orElseThrow());
+        expect(1.1, draft.value(child));
+        draft.undo();
+        expect(3, draft.size(false));
+        expect(2, draft.size(true));
+        expect(Mode.GLOBAL, draft.mode(child));
+        expect(1.75, draft.remembered(child).orElseThrow());
+        draft.undo();
+        expect(1.75, draft.value(child));
+        expect(false, draft.remembered(child).isPresent());
+        draft.redo();
+        draft.redo();
+        expect(0, draft.size(false));
+        draft.setMode(child, Mode.INDEPENDENT);
+        draft.redo();
+        expect(1.75, draft.value(child));
+        expect(1.1, draft.value("gui"));
+
+        ScaleDraft hud = new ScaleDraft(ScreenIdentity.HUD, new RuleSet(List.of()), 1.1, 0.75, 3, -1);
+        hud.setSize(true, 2);
+        hud.setSize(true, 2);
+        hud.set("hud", 0.75);
+        hud.beginDrag("hud");
+        hud.set("hud", 2.0);
+        hud.set("hud", 0.75);
+        hud.endDrag(true);
+        hud.undo();
+        expect(false, hud.changed());
+        hud.redo();
+        expect(2, hud.size(true));
+        expect(3, hud.size(false));
+
+        HudHistory layout = new HudHistory(HudLayout.DEFAULT);
+        String hotbar = "minecraft:hotbar";
+        layout.change(layout.current().toggleLock(hotbar), "", 1);
+        hud.set("hud", 1.25);
+        layout.undo();
+        expect(1.25, hud.value("hud"));
+        expect(HudLayout.DEFAULT, layout.current());
+        hud.undo();
+        expect(0.75, hud.value("hud"));
+        layout.redo();
+        expect(true, layout.current().locked(hotbar));
+        expect(0.75, hud.value("hud"));
+        hud.redo();
+        expect(1.25, hud.value("hud"));
+        expect(true, layout.current().locked(hotbar));
+        layout.undo();
+        layout.change(layout.current().toggleLock(hotbar), "", 2);
+        expect(false, layout.canRedo());
     }
 
     private static void followGlobal() {

@@ -101,8 +101,8 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
             if (packageRule) {
                 this.titles = this.packageTitles(key.substring("package:".length()));
             } else {
-                Component name = ScaleLabels.name(draft, key);
-                this.titles = List.of(this.title(level > 0 ? text("ancestor", level, name) : name));
+                Component name = level > 0 ? text("ancestor", level, RuleNames.parent(draft.targets(), key)) : ScaleLabels.name(draft, key);
+                this.titles = List.of(this.title(name));
             }
             ScaleDraft.Mode mode = draft.mode(key);
             if (mode == ScaleDraft.Mode.INDEPENDENT) {
@@ -178,7 +178,7 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
             int lineHeight = this.titles.size() == 1 ? 12 : 10;
             int lineTop = top + (height - (this.titles.size() + 1) * lineHeight) / 2;
             if (!this.members.isEmpty()) {
-                graphics.drawString(minecraft.font, this.expanded ? "[-]" : "[+]", contentLeft, lineTop + 2, 0xFFFFFF);
+                graphics.drawString(minecraft.font, this.expanded ? "▼" : "▶", contentLeft, lineTop + 2, 0xFFFFFF);
                 contentLeft += 20;
             }
             for (Component title : this.titles) {

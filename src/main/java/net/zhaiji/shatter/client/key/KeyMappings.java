@@ -2,6 +2,7 @@ package net.zhaiji.shatter.client.key;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
@@ -10,16 +11,128 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.gui.screens.inventory.BookEditScreen;
 import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
+import net.neoforged.neoforge.client.settings.IKeyConflictContext;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
+import net.neoforged.neoforge.client.settings.KeyModifier;
+import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
+import org.lwjgl.glfw.GLFW;
 
 public class KeyMappings {
-    public static final KeyMapping OPEN_SCALE_SCREEN = new KeyMapping(
-            "key.shatter.open_scale_screen",
-            KeyConflictContext.UNIVERSAL,
-            InputConstants.Type.KEYSYM,
-            InputConstants.KEY_F8,
-            "key.categories.shatter"
-    );
+    public static final KeyMapping OPEN_SCALE_SCREEN = new KeyMapping("key.shatter.open_scale_screen",
+            KeyConflictContext.UNIVERSAL, InputConstants.Type.KEYSYM, InputConstants.KEY_F8, "key.categories.shatter");
+    public static final KeyMapping PREVIEW = new EditorMapping("preview", EditorContext.ALL, InputConstants.KEY_V);
+    public static final KeyMapping UNDO = new EditorMapping("undo", EditorContext.ALL, KeyModifier.CONTROL, InputConstants.KEY_Z);
+    public static final KeyMapping REDO = new EditorMapping("redo", EditorContext.ALL, KeyModifier.CONTROL, InputConstants.KEY_Y);
+    public static final KeyMapping COARSE_STEP = new EditorMapping("fine_step", EditorContext.ALL, InputConstants.KEY_LSHIFT);
+    public static final KeyMapping MOVE_UP = new EditorMapping("hud_move_up", EditorContext.HUD, InputConstants.KEY_UP);
+    public static final KeyMapping MOVE_DOWN = new EditorMapping("hud_move_down", EditorContext.HUD, InputConstants.KEY_DOWN);
+    public static final KeyMapping MOVE_LEFT = new EditorMapping("hud_move_left", EditorContext.HUD, InputConstants.KEY_LEFT);
+    public static final KeyMapping MOVE_RIGHT = new EditorMapping("hud_move_right", EditorContext.HUD, InputConstants.KEY_RIGHT);
+    public static final KeyMapping HUD_MULTI_SELECT = new EditorMapping("hud_multi_select", EditorContext.HUD, InputConstants.KEY_LSHIFT);
+    public static final KeyMapping HUD_HIDE = new EditorMapping("hud_hide", EditorContext.HUD, InputConstants.KEY_H);
+    public static final KeyMapping HUD_LOCK = new EditorMapping("hud_lock", EditorContext.HUD, InputConstants.KEY_LALT);
+    public static final KeyMapping HUD_BYPASS_SNAP = new EditorMapping("hud_bypass_snap", EditorContext.HUD, InputConstants.KEY_LCONTROL);
+
+    private enum EditorContext implements IKeyConflictContext {
+        ALL, HUD;
+
+        @Override
+        public boolean isActive() {
+            return Minecraft.getInstance().screen instanceof ScaleAdjustmentScreen screen && (this == ALL || screen.editingLayout());
+        }
+
+        @Override
+        public boolean conflicts(IKeyConflictContext other) {
+            return other instanceof EditorContext || other == KeyConflictContext.GUI || other == KeyConflictContext.UNIVERSAL;
+        }
+    }
+
+    private static final class EditorMapping extends KeyMapping {
+        private EditorMapping(String action, EditorContext context, int key) {
+            this(action, context, KeyModifier.NONE, key);
+        }
+
+        private EditorMapping(String action, EditorContext context, KeyModifier modifier, int key) {
+            super("key.shatter." + action, context, modifier, InputConstants.Type.KEYSYM, key,
+                    context == EditorContext.HUD ? "key.categories.shatter.hud" : "key.categories.shatter");
+        }
+
+        @Override
+        public void setKey(InputConstants.Key key) {
+            // 原版控制界面的鼠标改绑只调用setKey，不会清除之前的组合键。
+            if (key.getType() == InputConstants.Type.MOUSE && !key.equals(getKey())) {
+                setKeyModifierAndCode(KeyModifier.NONE, key);
+            } else {
+                super.setKey(key);
+            }
+        }
+
+        private boolean sharedDefaults(KeyMapping other) {
+            // 默认Shift同时用于粗调和多选，Ctrl同时用于关闭吸附和撤销/重做。
+            return other instanceof EditorMapping && other != this && isDefault() && other.isDefault();
+        }
+
+        @Override
+        public boolean same(KeyMapping other) {
+            return other.getKeyConflictContext() != KeyConflictContext.IN_GAME && !sharedDefaults(other) && super.same(other);
+        }
+
+        @Override
+        public boolean hasKeyModifierConflict(KeyMapping other) {
+            return !sharedDefaults(other) && super.hasKeyModifierConflict(other);
+        }
+    }
+
+    public static boolean matches(KeyMapping mapping, InputConstants.Key key) {
+        return matches(mapping, key, 0);
+    }
+
+    public static boolean matches(KeyMapping mapping, InputConstants.Key key, int modifiers) {
+        if (mapping.isUnbound() || !mapping.getKeyConflictContext().isActive() || key.equals(InputConstants.UNKNOWN)) {
+            return false;
+        }
+        if ((mapping == UNDO || mapping == REDO) && key.equals(UNDO.getDefaultKey())
+                && active(KeyModifier.CONTROL, modifiers) && active(KeyModifier.SHIFT, modifiers)) {
+            return mapping == REDO && REDO.isDefault();
+        }
+        if (!mapping.getKey().equals(key) && !rightKey(mapping).equals(key)) {
+            return false;
+        }
+        KeyModifier modifier = mapping.getKeyModifier();
+        if (modifier != KeyModifier.NONE) {
+            return active(modifier, modifiers);
+        }
+        if (mapping.getKeyConflictContext() == EditorContext.ALL && mapping != COARSE_STEP) {
+            for (KeyModifier candidate : KeyModifier.MODIFIER_VALUES) {
+                if (!candidate.matches(key) && active(candidate, modifiers)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    static InputConstants.Key rightKey(KeyMapping mapping) {
+        if (!mapping.isDefault()) {
+            return InputConstants.UNKNOWN;
+        }
+        return switch (mapping.getKey().getValue()) {
+            case InputConstants.KEY_LSHIFT -> InputConstants.Type.KEYSYM.getOrCreate(InputConstants.KEY_RSHIFT);
+            case InputConstants.KEY_LALT -> InputConstants.Type.KEYSYM.getOrCreate(InputConstants.KEY_RALT);
+            case InputConstants.KEY_LCONTROL -> InputConstants.Type.KEYSYM.getOrCreate(InputConstants.KEY_RCONTROL);
+            default -> InputConstants.UNKNOWN;
+        };
+    }
+
+    static boolean active(KeyModifier modifier, int modifiers) {
+        int mask = switch (modifier) {
+            case SHIFT -> GLFW.GLFW_MOD_SHIFT;
+            case CONTROL -> Minecraft.ON_OSX ? GLFW.GLFW_MOD_SUPER : GLFW.GLFW_MOD_CONTROL;
+            case ALT -> GLFW.GLFW_MOD_ALT;
+            case NONE -> 0;
+        };
+        return (modifiers & mask) != 0 || modifier.isActive(null);
+    }
 
     public static boolean acceptsShortcut(Screen screen) {
         if (screen instanceof KeyBindsScreen || screen instanceof BookEditScreen || screen instanceof AbstractSignEditScreen) {

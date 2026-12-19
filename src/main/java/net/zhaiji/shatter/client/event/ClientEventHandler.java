@@ -52,11 +52,23 @@ public class ClientEventHandler {
 
     public static void handlerRegisterKeyMappingsEvent(RegisterKeyMappingsEvent event) {
         event.register(KeyMappings.OPEN_SCALE_SCREEN);
+        event.register(KeyMappings.PREVIEW);
+        event.register(KeyMappings.UNDO);
+        event.register(KeyMappings.REDO);
+        event.register(KeyMappings.COARSE_STEP);
+        event.register(KeyMappings.MOVE_UP);
+        event.register(KeyMappings.MOVE_DOWN);
+        event.register(KeyMappings.MOVE_LEFT);
+        event.register(KeyMappings.MOVE_RIGHT);
+        event.register(KeyMappings.HUD_MULTI_SELECT);
+        event.register(KeyMappings.HUD_LOCK);
+        event.register(KeyMappings.HUD_HIDE);
+        event.register(KeyMappings.HUD_BYPASS_SNAP);
     }
 
     public static void handlerInputEvent$Key(InputEvent.Key event) {
         if (event.getAction() == InputConstants.PRESS) {
-            toggleWithShortcut(InputConstants.getKey(event.getKey(), event.getScanCode()));
+            toggleWithShortcut(InputConstants.getKey(event.getKey(), event.getScanCode()), event.getModifiers());
         }
     }
 
@@ -64,13 +76,13 @@ public class ClientEventHandler {
         if (event.getAction() != InputConstants.PRESS || event.getButton() < 2 && Minecraft.getInstance().screen != null) {
             return;
         }
-        if (toggleWithShortcut(InputConstants.Type.MOUSE.getOrCreate(event.getButton()))) {
+        if (toggleWithShortcut(InputConstants.Type.MOUSE.getOrCreate(event.getButton()), event.getModifiers())) {
             event.setCanceled(true);
         }
     }
 
-    private static boolean toggleWithShortcut(InputConstants.Key key) {
-        if (!KeyMappings.OPEN_SCALE_SCREEN.isActiveAndMatches(key)) {
+    private static boolean toggleWithShortcut(InputConstants.Key key, int modifiers) {
+        if (!KeyMappings.matches(KeyMappings.OPEN_SCALE_SCREEN, key, modifiers)) {
             return false;
         }
         Screen screen = Minecraft.getInstance().screen;

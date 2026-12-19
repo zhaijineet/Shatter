@@ -1,11 +1,15 @@
 package net.zhaiji.shatter.client.scale;
 
+import net.zhaiji.shatter.client.hud.HudLayoutTests;
+import net.zhaiji.shatter.client.hud.HudSearchTests;
 import net.zhaiji.shatter.client.screen.RuleNameTests;
 
 public final class ScaleRegression {
     public static void main(String[] arguments) {
         RuleTests.run();
         RuleNameTests.run();
+        HudLayoutTests.run();
+        HudSearchTests.run();
         dimensionsAndPointer();
         writeBack();
         reentrantCalls();

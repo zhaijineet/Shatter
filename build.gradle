@@ -25,6 +25,10 @@ repositories {
         content { includeGroup 'mezz.jei' }
         metadataSources { artifact() }
     }
+    maven {
+        url = 'https://api.modrinth.com/maven'
+        content { includeModule 'maven.modrinth', 'appleskin' }
+    }
 }
 
 base {
@@ -97,6 +101,7 @@ if (providers.gradleProperty('debugMods').getOrElse('true').toBoolean()) {
             "../Chest Cavity Beyond/build/libs/chestcavitybeyond_neoforge_${minecraft_version}-1.10.5.jar"))
     dependencies {
         devClientRuntimeOnly "mezz.jei:jei-${minecraft_version}-neoforge:19.27.0.340"
+        devClientRuntimeOnly 'maven.modrinth:appleskin:uAKA6Laj' // NeoForge 3.0.9+mc1.21
         if (chestCavityJar.isFile()) {
             devClientRuntimeOnly files(chestCavityJar)
         } else {
