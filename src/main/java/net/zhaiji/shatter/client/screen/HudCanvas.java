@@ -11,6 +11,9 @@ import net.zhaiji.shatter.client.hud.HudBox;
 import net.zhaiji.shatter.client.hud.HudBox.Corner;
 import net.zhaiji.shatter.client.hud.HudLayers;
 import net.zhaiji.shatter.client.hud.HudLayout;
+import net.zhaiji.shatter.client.hud.HudRule;
+import net.zhaiji.shatter.client.hud.HudRule.Anchor;
+import net.zhaiji.shatter.client.hud.HudRule.Link;
 import net.zhaiji.shatter.client.hud.HudSnap;
 import net.zhaiji.shatter.client.hud.HudSpace;
 import net.zhaiji.shatter.client.hud.HudTransform;
@@ -82,11 +85,36 @@ final class HudCanvas {
         return ScaleRuntime.hud(minecraft).scale() / ScaleRuntime.screen(minecraft, minecraft.screen).scale();
     }
 
+    static HudBox placeholder(HudSpace space, HudLayout layout, String id) {
+        HudRule rule = layout.rule(id);
+        if (HudLayout.isGroup(id) || rule.link() != Link.NONE || space.bounds().containsKey(id)) {
+            return null;
+        }
+        double width = Math.min(84, space.width());
+        double height = Math.min(18, space.height());
+        double left = (space.width() - width) * rule.anchor().horizontal() + rule.offsetX();
+        double top = (space.height() - height) * rule.anchor().vertical() + rule.offsetY();
+        return new HudBox(left, top, left + width, top + height);
+    }
+
     private String hit(HudSpace space, double mouseX, double mouseY, double ratio, HitMode mode) {
         HudLayout layout = editor.layout();
         double horizontal = mouseX / ratio;
         double vertical = mouseY / ratio;
         String nearby = "";
+        String overlay = "";
+        if (editor.selection().size() == 1) {
+            String selected = editor.primary();
+            if (editor.editable(selected) && (mode == HitMode.LOCK || !editor.locked(selected))) {
+                HudBox box = space.box(layout, selected);
+                if (box == null && layout.rule(selected).link() == Link.NONE) {
+                    box = placeholder(space, layout, selected);
+                }
+                if (box != null && box.contains(horizontal, vertical, 0) && !editor.visible(selected)) {
+                    return selected;
+                }
+            }
+        }
         for (String id : HudLayers.ids().reversed()) {
             if (!editor.editable(id) || !editor.visible(id)) {
                 continue;
@@ -100,13 +128,19 @@ final class HudCanvas {
                 continue;
             }
             if (box.contains(horizontal, vertical, 0)) {
+                if (layout.rule(id).link() == Link.FULL && !editor.selected(id)) {
+                    if (overlay.isEmpty()) {
+                        overlay = target;
+                    }
+                    continue;
+                }
                 return target;
             }
             if (nearby.isEmpty() && box.contains(horizontal, vertical, 3 / ratio)) {
                 nearby = target;
             }
         }
-        return nearby;
+        return overlay.isEmpty() ? nearby : overlay;
     }
 
     private static List<Handle> handles(HudBox range, double ratio) {
@@ -181,11 +215,18 @@ final class HudCanvas {
             if (additive || !editor.controls(target)) {
                 editor.select(target, additive);
             }
-            if (!editor.controls(target)) {
+            if (!editor.controls(target) || initial.rule(target).link() == Link.FULL) {
                 return;
             }
         }
         List<String> moving = target.isEmpty() ? List.of() : editor.movable();
+        if (moving.size() == 1 && moving.getFirst().equals(target)) {
+            HudBox placeholder = placeholder(space, initial, target);
+            if (placeholder != null) {
+                gesture = new Gesture(mouseX, mouseY, ratio, initial, space, moving, List.of(), placeholder, false, null);
+                return;
+            }
+        }
         HudBox range = null;
         List<HudBox> targets = new ArrayList<>();
         targets.add(new HudBox(0, 0, space.width(), space.height()));
@@ -225,7 +266,15 @@ final class HudCanvas {
             return;
         }
         HudBox moving = gesture.range().move(horizontal / gesture.ratio(), vertical / gesture.ratio());
-        if (gesture.initial().snapping() && !editor.modifiers.bypassSnap()) {
+        if (gesture.targets().isEmpty()) {
+            // 只保存目标中心，不把占位框的虚拟尺寸写入偏移或吸附计算。
+            HudSpace space = gesture.space();
+            HudLayout centered = space.position(gesture.initial(), gesture.moving().getFirst(), Anchor.CENTER);
+            pending = space.move(centered, gesture.moving(), moving.centerX() - space.width() * 0.5, moving.centerY() - space.height() * 0.5);
+            return;
+        }
+        if (gesture.initial().snapping() && !editor.modifiers.bypassSnap()
+                && gesture.moving().stream().allMatch(id -> gesture.space().box(gesture.initial(), id) != null)) {
             moving = snap.align(moving, gesture.targets(), 1 / gesture.ratio());
         } else {
             snap.clear();
@@ -339,7 +388,8 @@ final class HudCanvas {
             graphics.fill((int) marquee.left(), (int) marquee.top(), (int) marquee.right(), (int) marquee.bottom(), 0x22FFFFFF);
             frame(graphics, marquee, SELECTED, false);
         } else if (range != null) {
-            frame(graphics, range.transform(projection), SELECTED, false);
+            boolean estimated = selection.size() == 1 && !editor.visible(selection.getFirst());
+            frame(graphics, range.transform(projection), SELECTED, estimated);
         }
         if (Double.isFinite(snap.guideX())) {
             int column = (int) Math.round(snap.guideX() * ratio);
@@ -348,6 +398,24 @@ final class HudCanvas {
         if (Double.isFinite(snap.guideY())) {
             int row = (int) Math.round(snap.guideY() * ratio);
             graphics.fill(0, row, graphics.guiWidth(), row + 1, GUIDE);
+        }
+        if (marquee == null && selection.size() == 1) {
+            String id = selection.getFirst();
+            HudBox placeholder = placeholder(space, layout, id);
+            if (placeholder != null) {
+                HudBox projected = placeholder.transform(projection);
+                frame(graphics, projected, SELECTED, true);
+                panel.label(graphics, HudPanel.text("unknown_label", panel.name(id)), projected);
+            } else if (!HudLayout.isGroup(id) && corner == null && !busy()) {
+                HudLayers.Origin origin = HudLayers.origin(id);
+                if (origin == HudLayers.Origin.PREVIEW || origin == HudLayers.Origin.HISTORY) {
+                    HudBox box = space.box(layout, id);
+                    if (box != null) {
+                        String key = origin == HudLayers.Origin.PREVIEW ? "preview_label" : "history_label";
+                        panel.label(graphics, HudPanel.text(key, panel.name(id)), box.transform(projection));
+                    }
+                }
+            }
         }
         if (corner != null && range != null) {
             Component hint = busy() ? HudPanel.text("resizing", editor.percent()) : HudPanel.text("drag_corner");

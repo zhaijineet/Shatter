@@ -16,7 +16,7 @@ final class VanillaHudBounds {
         int crosshairTop = (height - 15) / 2;
         bounds.put("minecraft:crosshair", new HudBox(crosshairLeft, crosshairTop, crosshairLeft + 15, crosshairTop + 15));
         var chat = Minecraft.getInstance().gui.getChat();
-        double chatScale = chat.getScale();
+        double chatScale = chat.getScale() > 0 ? chat.getScale() : 1;
         double chatWidth = (Math.ceil(chat.getWidth() / chatScale) + 12) * chatScale;
         double chatBottom = Math.floor((height - 40) / chatScale) * chatScale;
         bounds.put("minecraft:chat", new HudBox(0, chatBottom - chat.getHeight() * chatScale, chatWidth, chatBottom));

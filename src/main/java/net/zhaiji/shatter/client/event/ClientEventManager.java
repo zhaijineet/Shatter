@@ -1,6 +1,7 @@
 package net.zhaiji.shatter.client.event;
 
 import net.neoforged.bus.api.IEventBus;
+import net.zhaiji.shatter.client.hud.BuiltinHud;
 
 public class ClientEventManager {
     public static void init(IEventBus modBus, IEventBus gameBus) {
@@ -12,6 +13,7 @@ public class ClientEventManager {
         modBus.addListener(ClientEventHandler::handlerModConfigEvent$Loading);
         modBus.addListener(ClientEventHandler::handlerModConfigEvent$Reloading);
         modBus.addListener(ClientEventHandler::handlerRegisterKeyMappingsEvent);
+        modBus.addListener(BuiltinHud::register);
     }
 
     public static void gameBusListener(IEventBus gameBus) {

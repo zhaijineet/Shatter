@@ -14,8 +14,9 @@ public final class HudGroups {
     private HudGroups() {}
 
     static HudLayout create(HudSpace space, HudLayout layout, Collection<String> selection) {
-        List<String> members = selection.stream().map(layout::root).distinct().toList();
-        if (members.size() < 2 || members.stream().anyMatch(id -> HudLayout.isGroup(id) || layout.locked(id))) {
+        List<String> members = selection.stream().distinct().toList();
+        if (members.size() < 2 || members.stream().anyMatch(id -> HudLayout.isGroup(id) || layout.locked(id) || !layout.available(id)
+                || layout.rule(id).sharesAdjustment() || layout.rule(id).link() == Link.FOLLOW && !space.canDetach(layout, id))) {
             return layout;
         }
         return create(space, layout, members, HudRule.DEFAULT);
@@ -103,18 +104,14 @@ public final class HudGroups {
         List<String> targets = new ArrayList<>(layout.members(group));
         targets.addAll(layout.followers(group));
         for (String id : targets) {
-            HudBox before = space.box(layout, id);
-            if (before == null) {
+            if (!layout.available(id) || space.box(layout, id) == null && layout.rule(id).link() == Link.GROUP) {
                 return layout;
             }
-            HudRule rule = HudRule.DEFAULT.scale(space.transform(layout, id).scale()).locked(layout.locked(id));
-            HudBox after = space.box(layout.update(Map.of(id, rule)), id);
-            double horizontal = before.left() - after.left();
-            double vertical = before.top() - after.top();
-            if (Math.abs(horizontal) > HudRule.MAX_OFFSET || Math.abs(vertical) > HudRule.MAX_OFFSET) {
+            HudRule independent = space.independent(layout, id, Anchor.NATIVE);
+            if (independent == null) {
                 return layout;
             }
-            detached.put(id, rule.offset(horizontal, vertical));
+            detached.put(id, independent);
         }
         return layout.removeGroup(group, detached);
     }

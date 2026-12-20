@@ -1,6 +1,8 @@
 package net.zhaiji.shatter.client.hud;
 
+import java.util.Collection;
 import java.util.Map;
+import java.util.Set;
 
 public record HudRule(Anchor anchor, double offsetX, double offsetY, double scale, boolean locked, Link link, String parent) {
     public enum Anchor {
@@ -14,27 +16,40 @@ public record HudRule(Anchor anchor, double offsetX, double offsetY, double scal
             this.horizontal = horizontal;
             this.vertical = vertical;
         }
+
+        public double horizontal() {
+            return horizontal;
+        }
+
+        public double vertical() {
+            return vertical;
+        }
     }
 
-    public enum Link { NONE, GROUP, FOLLOW, OVERLAY }
+    public enum Link { NONE, GROUP, FOLLOW, FULL }
 
     static final int MAX_OFFSET = 65536;
     public static final HudRule DEFAULT = new HudRule(Anchor.NATIVE, 0, 0, 1, false, Link.NONE, "");
-    private static final HudRule FOOD = overlay("minecraft:food_level");
-    private static final Map<String, HudRule> OVERLAYS = Map.of(
-            "appleskin:saturation_level", FOOD, "appleskin:hunger_restored", FOOD,
-            "appleskin:exhaustion_level", FOOD, "appleskin:health_restored", overlay("minecraft:player_health"));
+    private static volatile HudBindings defaults = new HudBindings(Map.of());
 
-    private static HudRule overlay(String parent) {
-        return new HudRule(Anchor.NATIVE, 0, 0, 1, false, Link.OVERLAY, parent);
+    public static void installDefaults(Map<String, HudRule> defaults) {
+        HudRule.defaults = new HudBindings(defaults);
+    }
+
+    public static void installDefaults(Map<String, HudRule> defaults, Collection<String> available) {
+        HudRule.defaults = new HudBindings(defaults, Set.copyOf(available));
+    }
+
+    static HudBindings defaults() {
+        return defaults;
     }
 
     public static HudRule initial(String id) {
-        return OVERLAYS.getOrDefault(id, DEFAULT);
+        return defaults.rule(id);
     }
 
     boolean sharesAdjustment() {
-        return link == Link.GROUP || link == Link.OVERLAY;
+        return link == Link.GROUP || link == Link.FULL;
     }
 
     public HudRule offset(double horizontal, double vertical) {
@@ -53,7 +68,7 @@ public record HudRule(Anchor anchor, double offsetX, double offsetY, double scal
         if (!Double.isFinite(multiplier)) {
             return this;
         }
-        double value = link == Link.GROUP ? Math.clamp(multiplier, 0.0625, 16.0) : Math.clamp(multiplier, 0.25, 4.0);
+        double value = sharesAdjustment() ? Math.clamp(multiplier, 0.0625, 16.0) : Math.clamp(multiplier, 0.25, 4.0);
         return new HudRule(anchor, offsetX, offsetY, value, locked, link, parent);
     }
 

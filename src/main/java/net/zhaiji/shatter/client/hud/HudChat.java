@@ -20,7 +20,7 @@ public record HudChat(@Nullable GuiMetrics hud, HudTransform transform, double m
     @Nullable
     public static HudChat at(double mouseX, double mouseY) {
         HudLayout layout = HudRuntime.current();
-        if (layout.empty() || !HudLayers.editable(CHAT)) {
+        if (!layout.active() || !HudLayers.editable(CHAT)) {
             return new HudChat(null, HudTransform.IDENTITY, mouseX, mouseY);
         }
         if (layout.hidden(CHAT)) {
@@ -43,7 +43,7 @@ public record HudChat(@Nullable GuiMetrics hud, HudTransform transform, double m
             render.run();
             return;
         }
-        ScaleRuntime.draw(graphics, hud, ScaleRuntime.isBackgroundLayer(), () -> HudMeasurement.draw(graphics, transform, render));
+        ScaleRuntime.draw(graphics, hud, ScaleRuntime.isBackgroundLayer(), () -> HudMeasurement.transform(graphics, transform, render));
     }
 
     public double inputY() {

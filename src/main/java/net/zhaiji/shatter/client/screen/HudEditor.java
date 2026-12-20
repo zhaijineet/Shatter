@@ -65,8 +65,12 @@ final class HudEditor {
         return panel.narrationTitle();
     }
 
+    boolean previewing() {
+        return previewKey != null;
+    }
+
     boolean panelVisible() {
-        return previewKey == null && !canvas.dragging();
+        return !previewing() && !canvas.dragging();
     }
 
     HudLayout layout() {
@@ -90,31 +94,23 @@ final class HudEditor {
     }
 
     String target(String id) {
-        HudLayout layout = layout();
-        if (!editingGroup()) {
-            return layout.root(id);
-        }
-        HudRule rule = layout.rule(id);
-        return rule.link() == Link.OVERLAY ? rule.parent() : id;
+        HudRule rule = layout().rule(id);
+        return !editingGroup() && rule.link() == Link.GROUP ? rule.parent() : id;
     }
 
     List<String> ids() {
         if (editingGroup()) {
             return HudLayers.ids().stream().filter(this::editable).toList();
         }
-        return HudLayers.ids().stream().filter(id -> !HudLayers.internal(id)).map(this::listTarget).distinct().toList();
+        return HudLayers.ids().stream().filter(id -> !HudLayers.internal(id)).map(this::target).distinct().toList();
     }
 
-    String listTarget(String id) {
-        String root = layout().root(id);
-        return !editingGroup() && HudLayout.isGroup(root) ? root : id;
+    boolean available(String id) {
+        return HudLayout.isGroup(id) ? layout().members(id).stream().anyMatch(HudLayers::editable) : HudLayers.editable(id);
     }
 
     boolean editable(String id) {
-        if (HudLayout.isGroup(id)) {
-            return !editingGroup() && layout().members(id).stream().anyMatch(HudLayers::editable);
-        }
-        return HudLayers.editable(id) && (!editingGroup() || layout().members(groupId).contains(target(id)));
+        return available(id) && (!editingGroup() || layout().members(groupId).contains(id));
     }
 
     boolean visible(String id) {
@@ -142,6 +138,9 @@ final class HudEditor {
         List<HudBox> boxes = new ArrayList<>();
         for (String id : selection) {
             HudBox box = space.box(layout(), target(id));
+            if (box == null && selection.size() == 1) {
+                box = HudCanvas.placeholder(space, layout(), id);
+            }
             if (box != null) {
                 boxes.add(box.transform(projection));
             }
@@ -166,12 +165,17 @@ final class HudEditor {
         return selection.stream().anyMatch(id -> target(id).equals(root));
     }
 
-    private String adjustmentRoot(String id) {
-        return editingGroup() ? target(id) : layout().adjustmentRoot(id, selection);
+    List<String> adjustableSelection() {
+        return selection.stream().filter(this::editable).filter(id -> !locked(id) && layout().rule(id).link() != Link.FULL).toList();
     }
 
     List<String> movable() {
-        return selection.stream().filter(this::editable).filter(id -> !locked(id)).map(this::adjustmentRoot).distinct()
+        List<String> candidates = adjustableSelection();
+        if (editingGroup()) {
+            return candidates;
+        }
+        HudLayout layout = layout();
+        return candidates.stream().map(id -> layout.adjustmentRoot(id, candidates)).distinct()
                 .filter(this::editable).filter(id -> !locked(id)).toList();
     }
 
@@ -190,7 +194,7 @@ final class HudEditor {
 
     void setSelection(List<String> ids) {
         selection.clear();
-        ids.stream().map(this::listTarget).filter(this::editable).distinct().forEach(selection::add);
+        ids.stream().map(this::target).filter(this::editable).distinct().forEach(selection::add);
         selectionChanged();
     }
 
@@ -204,7 +208,7 @@ final class HudEditor {
             if (HudLayout.isGroup(id) && current.members(id).isEmpty() && selectionLayout != null) {
                 normalized.addAll(selectionLayout.members(id));
             } else {
-                normalized.add(listTarget(id));
+                normalized.add(target(id));
             }
         }
         if (!normalized.equals(selection) || selection.stream().anyMatch(id -> !editable(id))) {
@@ -280,7 +284,7 @@ final class HudEditor {
     }
 
     void toggleLock(String id) {
-        if (!editingGroup() && editable(id) && editable(layout().root(id))) {
+        if (!editingGroup() && editable(id) && layout().rule(id).link() != Link.FULL && editable(layout().root(id))) {
             change(layout().toggleLock(id));
             selectionChanged();
         }
@@ -347,7 +351,7 @@ final class HudEditor {
 
     void position(Anchor anchor) {
         if (selection.size() == 1 && adjustable()) {
-            change(space().position(layout(), adjustmentRoot(primary()), anchor));
+            change(space().position(layout(), primary(), anchor));
         }
     }
 
@@ -360,18 +364,15 @@ final class HudEditor {
         Map<String, HudRule> changes = new LinkedHashMap<>();
         for (String id : movable()) {
             HudRule rule = current.rule(id);
-            HudRule original = editingGroup() ? current.original(id) : HudRule.DEFAULT;
+            HudRule original = current.original(id);
+            if (!editingGroup() && (rule.link() != Link.FOLLOW || original.link() != Link.FOLLOW || !rule.parent().equals(original.parent()))) {
+                original = HudRule.DEFAULT;
+            }
             if (position) {
                 rule = new HudRule(Anchor.NATIVE, original.offsetX(), original.offsetY(), rule.scale(), rule.locked(), rule.link(), rule.parent());
             }
             if (size) {
-                double unit = space.unit(current);
-                double scale = Math.clamp(original.scale(), 0.25 / unit, 4.0 / unit);
-                for (String member : current.members(id)) {
-                    double local = current.rule(member).scale();
-                    scale = Math.clamp(scale, 0.25 / local, 4.0 / local);
-                }
-                rule = rule.scale(scale);
+                rule = rule.scale(current.clampScale(id, original.scale()));
             }
             changes.put(id, rule);
         }
@@ -444,96 +445,142 @@ final class HudEditor {
         setSelection(members);
     }
 
+    List<String> linkSources() {
+        if (editingGroup()) {
+            return List.of();
+        }
+        return selection.stream().filter(this::editable).filter(id -> !locked(id) && layout().rule(id).link() != Link.GROUP).toList();
+    }
+
+    boolean measured(String id) {
+        if (HudLayout.isGroup(id)) {
+            return layout().members(id).stream().anyMatch(HudLayers.bounds()::containsKey);
+        }
+        return HudLayers.bounds().containsKey(id);
+    }
+
     void group() {
-        List<String> targets = linkTargets();
-        if (targets.size() > 1) {
-            link(Link.GROUP, targets.getFirst());
+        List<String> sources = linkSources();
+        if (sources.size() > 1 && sources.stream().noneMatch(id -> HudLayout.isGroup(id) || layout().rule(id).link() == Link.FULL)) {
+            link(sources, sources.getFirst(), Link.GROUP);
         }
     }
 
-    List<String> relativeTargets() {
-        List<String> targets = linkTargets();
-        if (editingGroup() || targets.isEmpty()) {
+    List<String> relativeTargets(Link mode) {
+        List<String> sources = linkSources();
+        boolean single = selection.size() == 1;
+        if (sources.isEmpty() || !single && sources.size() < 2 || !sources.stream().allMatch(this::measured)) {
             return List.of();
         }
+        List<String> candidates = single ? ids() : sources;
+        return candidates.stream().filter(this::editable).filter(id -> !locked(id)).filter(this::measured)
+                .filter(target -> !single || !target.equals(primary()))
+                .filter(target -> sources.stream().noneMatch(source -> !source.equals(target)
+                        && (mode == Link.FULL && HudLayout.isGroup(source) || layout().follows(target, source))))
+                .toList();
+    }
+
+    boolean follow(String target, Link mode) {
+        if (!relativeTargets(mode).contains(target)) {
+            return false;
+        }
+        return link(linkSources(), target, mode);
+    }
+
+    private boolean link(List<String> sources, String target, Link mode) {
         HudSpace space = space();
-        if (targets.stream().anyMatch(id -> space.box(layout(), id) == null)) {
-            return List.of();
-        }
-        if (selection.size() > 1) {
-            return targets.size() > 1 ? targets : List.of();
-        }
-        String source = targets.getFirst();
-        return ids().stream().filter(this::editable).map(this::target).distinct()
-                .filter(id -> editable(id) && !layout().follows(id, source) && space.box(layout(), id) != null).toList();
-    }
-
-    void follow(String target) {
-        if (relativeTargets().contains(target)) {
-            link(Link.FOLLOW, target);
-        }
-    }
-
-    List<String> linkTargets() {
-        return selection.stream().filter(id -> !locked(id)).map(layout()::root).distinct().toList();
-    }
-
-    private void link(Link link, String target) {
-        List<String> targets = linkTargets();
-        boolean single = link == Link.FOLLOW && selection.size() == 1;
-        if (single) {
-            targets = List.of(targets.getFirst(), target);
-        }
-        if (!adjustable() || targets.size() < 2 || !targets.contains(target)) {
-            return;
-        }
-        HudSpace space = space();
-        if (editingGroup() || targets.stream().anyMatch(id -> space.box(layout(), id) == null)) {
+        boolean missingBounds = !measured(target) || !sources.stream().allMatch(this::measured);
+        if (missingBounds || sources.stream().filter(id -> mode == Link.GROUP || !id.equals(target))
+                .anyMatch(id -> following(id) && !space.canDetach(layout(), id))) {
             showMessage("unmeasured");
-            return;
+            return false;
         }
         try {
-            HudLayout linked = space.link(layout(), targets, target, link);
+            HudLayout linked = space.link(layout(), sources, target, mode);
             if (!linked.equals(layout())) {
                 change(linked);
-                String selected = single ? targets.getFirst() : layout().root(target);
-                select(selected, false);
+                select(mode == Link.GROUP ? layout().root(target) : selection.size() == 1 ? primary() : target, false);
             }
+            return true;
         } catch (IllegalArgumentException cycle) {
             showMessage("cycle");
+            return false;
         }
     }
 
-    boolean canRestoreOverlay() {
-        return selection.size() == 1 && HudRule.initial(primary()).link() == Link.OVERLAY
-                && layout().rule(primary()).link() == Link.NONE && !locked(HudRule.initial(primary()).parent());
+    boolean following(String id) {
+        Link link = layout().rule(id).link();
+        return link == Link.FOLLOW || link == Link.FULL;
     }
 
-    boolean hasLink(Link link) {
-        return selection.stream().anyMatch(id -> !locked(id) && layout().rule(id).link() == link)
-                || link != Link.OVERLAY && ids().stream().anyMatch(id -> {
-                    HudRule rule = layout().rule(id);
-                    return rule.link() == link && selected(rule.parent()) && !locked(rule.parent()) && !locked(id);
-                });
+    List<String> followers() {
+        if (selection.size() != 1) {
+            return List.of();
+        }
+        return layout().followers(primary()).stream().filter(this::available).toList();
     }
 
-    void restoreOverlay() {
-        if (canRestoreOverlay() && adjustable()) {
+    boolean selectFollower(String id) {
+        if (!followers().contains(id)) {
+            return false;
+        }
+        groupId = "";
+        select(id, false);
+        return true;
+    }
+
+    boolean canRestoreBinding() {
+        if (selection.size() != 1 || editingGroup() || locked(primary())) {
+            return false;
+        }
+        HudRule initial = HudRule.initial(primary());
+        return (initial.link() == Link.FOLLOW || initial.link() == Link.FULL) && !layout().rule(primary()).equals(initial)
+                && available(initial.parent()) && !locked(initial.parent()) && !layout().follows(initial.parent(), primary());
+    }
+
+    void restoreBinding() {
+        if (canRestoreBinding()) {
             try {
-                change(layout().update(Map.of(primary(), HudRule.initial(primary()))));
+                HudLayout restored = layout().restoreBinding(primary());
+                if (restored == layout()) {
+                    showMessage("binding_scale_limit");
+                    return;
+                }
+                change(restored);
+                selectionChanged();
             } catch (IllegalArgumentException cycle) {
                 showMessage("cycle");
             }
         }
     }
 
-    void detach(Link link) {
+    void detachSelf() {
+        detach(linkSources());
+    }
+
+    List<String> detachableFollowers() {
+        return locked(primary()) ? List.of() : followers().stream().filter(id -> !locked(id)).toList();
+    }
+
+    void detachFollowers() {
+        detach(detachableFollowers());
+    }
+
+    private void detach(List<String> sources) {
         HudSpace space = space();
         HudLayout next = layout();
-        for (String id : ids()) {
-            HudRule rule = layout().rule(id);
-            if (rule.link() == link && !locked(id) && (selected(id) || link != Link.OVERLAY && selected(rule.parent()) && !locked(rule.parent()))) {
-                next = space.anchor(next, id, Anchor.NATIVE);
+        for (String id : sources) {
+            if (!following(id)) {
+                continue;
+            }
+            if (!space.canDetach(next, id)) {
+                showMessage("detach_unavailable");
+                return;
+            }
+            next = space.anchor(next, id, Anchor.NATIVE);
+            if (next.rule(id).link() != Link.NONE) {
+                showMessage("detach_unavailable");
+                return;
             }
         }
         change(next);

@@ -19,6 +19,10 @@ public final class HudLayoutTests {
     private HudLayoutTests() {}
 
     public static void run() {
+        HudBindingTests.run();
+        HudRule food = new HudRule(Anchor.NATIVE, 0, 0, 1, false, Link.FULL, FOOD);
+        HudRule.installDefaults(Map.of(SATURATION, food, "appleskin:hunger_restored", food, "appleskin:exhaustion_level", food,
+                "appleskin:health_restored", new HudRule(Anchor.NATIVE, 0, 0, 1, false, Link.FULL, HEALTH)));
         HudPlacementTests.run();
         independentGroups();
         groupNames();
@@ -99,7 +103,10 @@ public final class HudLayoutTests {
         check(both.toggleHidden(List.of(FOOD, SATURATION)).equals(HudLayout.DEFAULT));
         HudLayout moved = SPACE.move(both, List.of(FOOD), -8, 13).toggleLock(FOOD);
         check(moved.resetUnlocked().equals(moved));
-        check(moved.resetAll().empty() && moved.toggleLock(FOOD).resetSelected(List.of(FOOD)).empty());
+        HudLayout unlocked = moved.toggleLock(FOOD);
+        check(moved.resetAll().empty() && unlocked.resetSelected(List.of(FOOD, SATURATION)).empty());
+        check(unlocked.resetSelected(List.of(FOOD)).equals(hidden));
+        check(unlocked.resetSelected(List.of(SATURATION)).equals(unlocked.toggleHidden(List.of(SATURATION))));
         check(moved.toggleHidden(List.of(FOOD)).rule(FOOD).equals(moved.rule(FOOD)));
         HudLayout grouped = SPACE.link(HudLayout.DEFAULT, List.of(HEALTH, FOOD), FOOD, Link.GROUP);
         String group = grouped.root(FOOD);

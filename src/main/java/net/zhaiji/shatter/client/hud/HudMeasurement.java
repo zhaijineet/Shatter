@@ -14,21 +14,36 @@ public final class HudMeasurement {
     private static HudMeasurement active;
     private final GuiGraphics graphics;
     private final HudTransform transform;
+    private final boolean measuring;
     private ScreenRectangle scissor;
     private double left = Double.POSITIVE_INFINITY;
     private double top = Double.POSITIVE_INFINITY;
     private double right = Double.NEGATIVE_INFINITY;
     private double bottom = Double.NEGATIVE_INFINITY;
 
-    private HudMeasurement(GuiGraphics graphics, HudTransform transform) {
+    private HudMeasurement(GuiGraphics graphics, HudTransform transform, boolean measuring) {
+        this.measuring = measuring;
         this.graphics = graphics;
         this.transform = transform;
     }
 
     @Nullable
     public static HudBox draw(GuiGraphics graphics, HudTransform transform, Runnable render) {
+        return apply(graphics, transform, render, true);
+    }
+
+    public static void transform(GuiGraphics graphics, HudTransform transform, Runnable render) {
+        if (transform.identity()) {
+            render.run();
+        } else {
+            apply(graphics, transform, render, false);
+        }
+    }
+
+    @Nullable
+    private static HudBox apply(GuiGraphics graphics, HudTransform transform, Runnable render, boolean measuring) {
         HudMeasurement previous = active;
-        HudMeasurement measurement = new HudMeasurement(graphics, transform);
+        HudMeasurement measurement = new HudMeasurement(graphics, transform, measuring);
         PoseStack pose = graphics.pose();
         boolean transformed = !transform.identity();
         if (transformed) {
@@ -42,7 +57,7 @@ public final class HudMeasurement {
                 pose.last().pose().scaleLocal(scale, scale, 1).translateLocal((float) transform.offsetX(), (float) transform.offsetY(), 0);
             }
             render.run();
-            return measurement.bounds();
+            return measuring ? measurement.bounds() : null;
         } finally {
             active = previous;
             if (transformed) {
@@ -93,7 +108,7 @@ public final class HudMeasurement {
     }
 
     public static void rectangle(GuiGraphics graphics, double left, double top, double right, double bottom, double depth) {
-        if (active == null || active.graphics != graphics || left == right || top == bottom) {
+        if (active == null || !active.measuring || active.graphics != graphics || left == right || top == bottom) {
             return;
         }
         Matrix4f matrix = graphics.pose().last().pose();

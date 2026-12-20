@@ -260,6 +260,10 @@ public final class ScaleAdjustmentScreen extends Screen {
         return this.editingLayout;
     }
 
+    public List<String> hudPreviews() {
+        return this.editingLayout && this.editor != null && !this.editor.previewing() ? this.editor.selection() : List.of();
+    }
+
     @Nullable
     public HudLayout hudLayout() {
         return this.editor == null ? null : this.editor.layout();

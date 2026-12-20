@@ -27,7 +27,7 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
     }
 
     public double scale(HudLayout layout, String id) {
-        return layout.rule(id).scale() * unit(layout);
+        return layout.rule(id).link() == Link.FULL ? transform(layout, id).scale() : layout.rule(id).scale() * unit(layout);
     }
 
     public HudLayout apply(HudLayout layout, Map<String, HudRule> changes) {
@@ -162,12 +162,7 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
         }
         // 所有共同缩放的成员使用同一个倍率，避免个别元素触及上下限时选框继续移动。
         for (String id : roots) {
-            double scale = scale(layout, id);
-            factor = Math.clamp(factor, 0.25 / scale, 4.0 / scale);
-            for (String member : layout.members(id)) {
-                scale = layout.rule(member).scale() * layout.rule(id).scale();
-                factor = Math.clamp(factor, 0.25 / scale, 4.0 / scale);
-            }
+            factor = layout.limitScale(id, scale(layout, id), factor);
         }
         if (factor == 1) {
             return layout;
@@ -213,18 +208,56 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
         return protectLocked(layout, layout.update(Map.of(root, positioned)));
     }
 
+    public boolean canDetach(HudLayout layout, String id) {
+        Link link = layout.rule(id).link();
+        return (link == Link.FULL || link == Link.FOLLOW) && !layout.locked(id)
+                && independent(layout, id, Anchor.NATIVE) != null;
+    }
+
+    private boolean measured(HudLayout layout, String id) {
+        while (!id.isEmpty()) {
+            HudRule rule = layout.effective(id);
+            if (rule.link() == Link.NONE && rule.anchor() == Anchor.NATIVE && (rule.scale() == 1 || HudLayout.isGroup(id))) {
+                return true;
+            }
+            if (rule.link() != Link.FULL && layout.source(id, bounds) == null) {
+                return false;
+            }
+            if (rule.link() == Link.FOLLOW && layout.source(rule.parent(), bounds) == null) {
+                return false;
+            }
+            id = rule.parent();
+        }
+        return true;
+    }
+
     public HudLayout anchor(HudLayout layout, String id, Anchor anchor) {
-        if (layout.locked(id)) {
+        if (layout.locked(id) || layout.rule(id).link() == Link.GROUP) {
             return layout;
         }
-        HudRule previous = layout.rule(id);
-        HudBox before = box(layout, id);
-        HudRule rule = new HudRule(anchor, 0, 0, transform(layout, id).scale(), previous.locked(), Link.NONE, "");
-        if (before == null) {
-            return anchor == Anchor.NATIVE ? layout.update(Map.of(id, rule.offset(previous.offsetX(), previous.offsetY()))) : layout;
+        HudRule independent = independent(layout, id, anchor);
+        return independent == null ? layout : protectLocked(layout, layout.detach(id, independent));
+    }
+
+    HudRule independent(HudLayout layout, String id, Anchor anchor) {
+        if (layout.rule(id).link() != Link.NONE && layout.effective(id).link() == Link.NONE && anchor == Anchor.NATIVE) {
+            return layout.effective(id);
         }
-        HudBox after = box(layout.update(Map.of(id, rule)), id);
-        return layout.update(Map.of(id, rule.offset(before.left() - after.left(), before.top() - after.top())));
+        if (!measured(layout, id)) {
+            return null;
+        }
+        HudTransform before = transform(layout, id);
+        HudRule rule = new HudRule(anchor, 0, 0, before.scale(), layout.locked(id), Link.NONE, "");
+        if (layout.source(id, bounds) == null && (anchor != Anchor.NATIVE || before.scale() != 1)) {
+            return null;
+        }
+        HudTransform after = transform(layout.update(Map.of(id, rule)), id);
+        double horizontal = before.offsetX() - after.offsetX();
+        double vertical = before.offsetY() - after.offsetY();
+        if (Math.abs(horizontal) > HudRule.MAX_OFFSET || Math.abs(vertical) > HudRule.MAX_OFFSET) {
+            return null;
+        }
+        return rule.offset(horizontal, vertical);
     }
 
     public HudLayout link(HudLayout layout, Collection<String> selection, String parent, Link link) {
@@ -234,19 +267,36 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
             members.add(parent);
             return HudGroups.create(this, layout, members);
         }
-        if (target == null) {
+        if (target == null || link != Link.FOLLOW && link != Link.FULL || layout.locked(parent)
+                || !layout.available(parent) || !measured(layout, parent)) {
             return layout;
         }
+        HudTransform reference = layout.screenTransform(parent, bounds, width, height, null);
         Map<String, HudRule> changes = new LinkedHashMap<>();
         for (String id : selection) {
-            if (id.equals(parent) || layout.locked(id)) {
+            HudRule previous = layout.rule(id);
+            if (id.equals(parent) || layout.locked(id) || previous.link() == link && previous.parent().equals(parent)) {
                 continue;
             }
             HudBox before = box(layout, id);
-            if (before != null) {
-                changes.put(id, new HudRule(Anchor.NATIVE, 0, 0, transform(layout, id).scale(), false, link, parent)
-                        .offset(before.centerX() - target.centerX(), before.centerY() - target.centerY()));
+            if (before == null || !layout.available(id) || !measured(layout, id)
+                    || previous.link() == Link.GROUP || link == Link.FULL && HudLayout.isGroup(id)) {
+                return layout;
             }
+            HudTransform current = transform(layout, id);
+            double scale = current.scale();
+            double horizontal = before.centerX() - target.centerX();
+            double vertical = before.centerY() - target.centerY();
+            if (link == Link.FULL) {
+                // 保存目标逆变换与当前变换的合成，不把动态绘制范围固定在绑定时的中心点。
+                scale /= reference.scale();
+                horizontal = (current.offsetX() - reference.offsetX()) / reference.scale();
+                vertical = (current.offsetY() - reference.offsetY()) / reference.scale();
+            }
+            if (Math.abs(horizontal) > HudRule.MAX_OFFSET || Math.abs(vertical) > HudRule.MAX_OFFSET) {
+                return layout;
+            }
+            changes.put(id, new HudRule(Anchor.NATIVE, 0, 0, scale, false, link, parent).offset(horizontal, vertical));
         }
         return protectLocked(layout, layout.update(changes));
     }
