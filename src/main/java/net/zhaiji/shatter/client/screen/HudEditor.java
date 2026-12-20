@@ -54,11 +54,19 @@ final class HudEditor {
         this.panel = new HudPanel(this);
     }
 
-    void init(int width, int height) {
+    HudPanelFocus init(int width, int height) {
         cancelInteraction();
         normalizeSelection();
         selectionChanged();
-        panel.init(width, height);
+        return panel.init(width, height);
+    }
+
+    Component narrationTitle() {
+        return panel.narrationTitle();
+    }
+
+    boolean panelVisible() {
+        return previewKey == null && !canvas.dragging();
     }
 
     HudLayout layout() {
@@ -607,7 +615,7 @@ final class HudEditor {
         if (!panel.modal()) {
             canvas.render(graphics, mouseX, mouseY, panel);
         }
-        if (!canvas.dragging()) {
+        if (panelVisible()) {
             panel.render(graphics, mouseX, mouseY, partialTick);
         }
         if (message != null && Util.getMillis() < messageUntil) {

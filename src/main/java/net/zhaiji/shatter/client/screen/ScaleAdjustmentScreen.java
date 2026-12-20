@@ -91,7 +91,8 @@ public final class ScaleAdjustmentScreen extends Screen {
         this.active = this.minecraft.isWindowActive();
         this.setDragging(false);
         if (this.editingLayout) {
-            this.editor.init(this.width, this.height);
+            // 只登记导航和旁白，绘制与输入仍由编辑器按当前手势分发。
+            this.setFocused(this.addWidget(this.editor.init(this.width, this.height)));
             return;
         }
         int width = Math.min(310, this.width - 12);
@@ -208,6 +209,9 @@ public final class ScaleAdjustmentScreen extends Screen {
 
     @Override
     public Component getNarrationMessage() {
+        if (this.editingLayout) {
+            return this.editor.narrationTitle();
+        }
         if (this.heading == null) {
             return this.title;
         }

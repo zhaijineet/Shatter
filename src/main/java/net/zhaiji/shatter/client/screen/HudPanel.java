@@ -11,6 +11,7 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.navigation.CommonInputs;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -41,7 +42,7 @@ final class HudPanel {
     private final HudEditor editor;
     private final HudPanelList list;
     private final List<AbstractWidget> widgets = new ArrayList<>();
-    private final HudPanelFocus keyboard = new HudPanelFocus(widgets);
+    private final HudPanelFocus keyboard = new HudPanelFocus(this);
     private final HudPlacement placement = new HudPlacement();
     private int width;
     private int height;
@@ -105,13 +106,36 @@ final class HudPanel {
                 fallback.isEmpty() ? id : fallback.toString());
     }
 
-    void init(int width, int height) {
+    HudPanelFocus init(int width, int height) {
         this.width = width;
         this.height = height;
         panelWidth = Math.max(20, (Math.min(MAX_WIDTH, width - 12) + 4) / 6 * 6 - 4);
         half = (panelWidth - 4) / 2;
         placement.clear();
         rebuild();
+        return keyboard;
+    }
+
+    Component narrationTitle() {
+        return switch (page) {
+            case CONFIRM -> text("confirm");
+            case EXIT -> text("unsaved");
+            default -> title != null ? title : text("open");
+        };
+    }
+
+    private boolean draggingSlider() {
+        return slider != null && pressed == slider;
+    }
+
+    List<AbstractWidget> activeWidgets() {
+        if (!editor.panelVisible()) {
+            return List.of();
+        }
+        if (draggingSlider()) {
+            return List.of(slider);
+        }
+        return widgets.stream().filter(AbstractWidget::isActive).toList();
     }
 
     boolean modal() {
@@ -536,7 +560,7 @@ final class HudPanel {
 
     void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         refresh();
-        if (slider != null && pressed == slider) {
+        if (draggingSlider()) {
             slider.setPercent(editor.percent());
             slider.render(graphics, mouseX, mouseY, partialTick);
             return;
@@ -588,7 +612,7 @@ final class HudPanel {
     }
 
     void label(GuiGraphics graphics, Component message, HudBox box) {
-        String label = font.plainSubstrByWidth(message.getString(), width - 8);
+        FormattedCharSequence label = Language.getInstance().getVisualOrder(font.substrByWidth(message, width - 8));
         int length = font.width(label);
         int x = Math.clamp((int) box.centerX() - length / 2, 4, width - length - 4);
         int above = (int) box.top() - 19;
@@ -702,7 +726,7 @@ final class HudPanel {
 
     boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
         if (captured && button == InputConstants.MOUSE_BUTTON_LEFT) {
-            if (slider != null && pressed == slider) {
+            if (draggingSlider()) {
                 slider.mouseDragged(mouseX, mouseY, button, dragX, dragY);
             } else if (listing()) {
                 list.drag(mouseY);
@@ -869,7 +893,7 @@ final class HudPanel {
 
     void cancelInteraction() {
         finish(false);
-        if (slider != null && pressed == slider) {
+        if (draggingSlider()) {
             editor.endControl(false);
             slider.setPercent(editor.percent());
         }

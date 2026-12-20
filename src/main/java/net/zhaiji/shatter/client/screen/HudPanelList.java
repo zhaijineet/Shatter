@@ -243,8 +243,7 @@ final class HudPanelList extends AbstractWidget {
         }
         mods.forEach((namespace, members) -> {
             boolean collapsed = this.search.empty() && this.collapsed.contains(namespace);
-            String prefix = this.search.empty() ? (collapsed ? "▶ " : "▼ ") : "";
-            this.rows.add(new Row(namespace, Component.literal(prefix + mod(namespace) + " (" + members.size() + ")"), true));
+            this.rows.add(new Row(namespace, Component.literal(mod(namespace) + " (" + members.size() + ")"), true));
             if (!collapsed) {
                 this.rows.addAll(members);
             }
@@ -411,10 +410,9 @@ final class HudPanelList extends AbstractWidget {
                 graphics.renderOutline(left, top, this.width - SCROLLBAR_WIDTH, ROW_HEIGHT - 1, 0xFFFFFFFF);
             }
             int start = left + 4;
-            if (this.expandable(row) && !row.group) {
-                String arrow = this.collapsed.contains(row.id) ? "▶" : "▼";
-                graphics.drawString(this.minecraft.font, arrow, start, top + 4, 0xFFFFFF);
-                start += 12;
+            if (this.expandable(row)) {
+                ListArrow.draw(graphics, start, top, ROW_HEIGHT, !this.collapsed.contains(row.id));
+                start += ListArrow.COLUMN_WIDTH;
             } else if (!row.parent.isEmpty()) {
                 start += 18;
             }
@@ -486,8 +484,16 @@ final class HudPanelList extends AbstractWidget {
 
     @Override
     protected void updateWidgetNarration(NarrationElementOutput narration) {
-        if (this.cursor < this.rows.size()) {
-            narration.add(NarratedElementType.TITLE, this.rows.get(this.cursor).label);
+        Row row = this.hovered;
+        if (this.isFocused() || row == null) {
+            if (this.cursor >= this.rows.size()) {
+                return;
+            }
+            row = this.rows.get(this.cursor);
+        }
+        narration.add(NarratedElementType.TITLE, row.label);
+        if (this.expandable(row)) {
+            narration.add(NarratedElementType.USAGE, ScaleLabels.text(this.collapsed.contains(row.id) ? "expand" : "collapse"));
         }
     }
 

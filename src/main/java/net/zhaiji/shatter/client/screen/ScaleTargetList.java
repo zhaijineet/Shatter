@@ -178,8 +178,8 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
             int lineHeight = this.titles.size() == 1 ? 12 : 10;
             int lineTop = top + (height - (this.titles.size() + 1) * lineHeight) / 2;
             if (!this.members.isEmpty()) {
-                graphics.drawString(minecraft.font, this.expanded ? "▼" : "▶", contentLeft, lineTop + 2, 0xFFFFFF);
-                contentLeft += 20;
+                ListArrow.draw(graphics, contentLeft, lineTop, lineHeight, this.expanded);
+                contentLeft += ListArrow.COLUMN_WIDTH;
             }
             for (Component title : this.titles) {
                 AbstractWidget.renderScrollingString(graphics, minecraft.font, title, contentLeft, contentLeft, lineTop,
