@@ -14,6 +14,7 @@ import java.util.List;
 
 public final class HudCapture {
     private static final Session SESSION = new Session();
+    private static boolean resultsPending;
     private static WeakReference<ClientLevel> level = new WeakReference<>(null);
 
     private HudCapture() {}
@@ -25,6 +26,7 @@ public final class HudCapture {
         }
         level = new WeakReference<>(current);
         SESSION.start(seconds, Util.getMillis());
+        resultsPending = true;
     }
 
     public static void stop() {
@@ -33,6 +35,13 @@ public final class HudCapture {
 
     public static void clear() {
         SESSION.records.clear();
+        resultsPending = false;
+    }
+
+    public static boolean openResults() {
+        boolean show = active() || resultsPending;
+        resultsPending = false;
+        return show;
     }
 
     public static boolean active() {
@@ -54,7 +63,7 @@ public final class HudCapture {
     }
 
     public static void tick(Minecraft minecraft) {
-        if (!active() && SESSION.records.isEmpty()) {
+        if (!active() && !resultsPending && SESSION.records.isEmpty()) {
             return;
         }
         if (minecraft.level == null || level.get() != minecraft.level) {
@@ -62,6 +71,9 @@ public final class HudCapture {
             clear();
         } else if (active()) {
             SESSION.tick(Util.getMillis());
+            if (!active() && minecraft.screen == null && !minecraft.options.hideGui) {
+                minecraft.gui.setOverlayMessage(Component.translatable("shatter.hud.capture.finished", SESSION.records.size()), false);
+            }
         }
     }
 

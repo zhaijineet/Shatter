@@ -16,15 +16,6 @@ public class ShatterClientConfig {
                     Integer.MAX_VALUE
             );
 
-    public static final ModConfigSpec.DoubleValue IN_GAME_SCALE = BUILDER
-            .comment("Scale multiplier for the in-game HUD and overlays")
-            .defineInRange(
-                    "inGameScale",
-                    1.0,
-                    0.25,
-                    4.0
-            );
-
     public static final ModConfigSpec.DoubleValue GUI_SCALE = BUILDER
             .comment("GUI multiplier for screens without a matching rule or with a rule set to global")
             .defineInRange(

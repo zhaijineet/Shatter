@@ -13,11 +13,13 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -35,19 +37,50 @@ final class HudProfileFiles {
         share = directory.resolve("share.json");
     }
 
-    record Index(int version, List<String> profiles, String defaultId, String pinnedId, List<Rule> rules, int debounce) {
+    record Entry(String id, String snapshotId, double multiplier, int slot) {
+        Entry {
+            HudProfile.checkId(id);
+            HudProfile.checkId(snapshotId);
+            HudProfile.checkMultiplier(multiplier);
+            if (slot < -1 || slot >= HudProfiles.SLOT_COUNT) {
+                throw new IllegalArgumentException("Invalid HUD profile slot");
+            }
+        }
+
+        Entry withSlot(int slot) {
+            return new Entry(id, snapshotId, multiplier, slot);
+        }
+    }
+
+    record Index(int version, List<Entry> profiles, String defaultId, String pinnedId, List<Rule> rules, int debounce) {
         Index {
             profiles = List.copyOf(profiles);
             rules = List.copyOf(rules);
-            if (version != 1 || profiles.isEmpty() || profiles.size() > 64 || rules.size() > 128 || debounce < 0 || debounce > 200) {
+            if (version != 1 || profiles.isEmpty() || profiles.size() > HudProfiles.MAX_PROFILES
+                    || rules.size() > HudProfiles.MAX_RULES || debounce < 0 || debounce > 200) {
                 throw new IllegalArgumentException("Invalid HUD profile index");
             }
-            profiles.forEach(HudProfile::checkId);
-            Set<String> ids = new HashSet<>(profiles);
-            if (ids.size() != profiles.size() || !ids.contains(defaultId) || pinnedId != null && !ids.contains(pinnedId)
+            Set<String> ids = new HashSet<>();
+            Set<String> snapshots = new HashSet<>();
+            Set<Integer> slots = new HashSet<>();
+            for (Entry entry : profiles) {
+                if (!ids.add(entry.id()) || !snapshots.add(entry.snapshotId()) || entry.slot() != -1 && !slots.add(entry.slot())) {
+                    throw new IllegalArgumentException("Duplicate HUD profile, snapshot or slot");
+                }
+            }
+            if (!ids.contains(defaultId) || pinnedId != null && !ids.contains(pinnedId)
                     || rules.stream().anyMatch(rule -> !ids.contains(rule.profileId()))) {
                 throw new IllegalArgumentException("Invalid HUD profile reference");
             }
+        }
+
+        Index withProfiles(List<Entry> profiles) {
+            return new Index(version, profiles, defaultId, pinnedId, rules, debounce);
+        }
+
+        Entry entry(String id) {
+            return profiles.stream().filter(entry -> entry.id().equals(id)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown HUD profile"));
         }
     }
 
@@ -75,24 +108,41 @@ final class HudProfileFiles {
         }
     }
 
-    HudProfile load(String id) throws IOException {
-        return decode(id, read(path(id)));
+    HudProfile load(Entry entry) throws IOException {
+        Shared snapshot = decode(read(path(entry.snapshotId())));
+        if (snapshot.multiplier() != null) {
+            throw new IllegalArgumentException("Local HUD multiplier belongs in the index");
+        }
+        return new HudProfile(entry.id(), snapshot.name(), snapshot.layout(), entry.multiplier());
     }
 
     void saveIndex(Index previous, Index updated) {
-        try {
+        boolean published = false;
+        // 索引会被原子替换，锁必须留在独立且不删除的文件上。
+        try (FileChannel channel = FileChannel.open(directory.resolve("index.lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+             var lock = channel.tryLock()) {
+            if (lock == null) {
+                throw new IllegalStateException("HUD profile index is busy");
+            }
             if (previous == null ? !Files.notExists(index, LinkOption.NOFOLLOW_LINKS) : !previous.equals(loadIndex())) {
                 throw new IllegalStateException("HUD profile index changed on disk");
             }
+            write(index, JSON.toJson(updated));
+            published = true;
         } catch (IOException failure) {
-            throw new IllegalStateException("Cannot verify HUD profile index", failure);
+            if (!published) {
+                throw new IllegalStateException("Cannot update HUD profile index", failure);
+            }
+            // 已发布后解锁失败不能触发调用方删除新快照。
+            System.getLogger(HudProfileFiles.class.getName()).log(System.Logger.Level.WARNING,
+                    "Could not release HUD profile index lock", failure);
         }
-        write(index, JSON.toJson(updated));
     }
 
-    void verify(HudProfile profile) {
+    void verify(Entry entry, HudProfile profile) {
         try {
-            if (!profile.equals(load(profile.id()))) {
+            if (!profile.equals(load(entry))) {
                 throw new IllegalStateException("HUD profile changed on disk");
             }
         } catch (IOException | RuntimeException failure) {
@@ -100,8 +150,12 @@ final class HudProfileFiles {
         }
     }
 
-    void save(HudProfile profile) {
-        write(path(profile.id()), encode(profile));
+    void save(String snapshotId, HudProfile profile) {
+        Path snapshot = path(snapshotId);
+        if (!Files.notExists(snapshot, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("HUD snapshot already exists");
+        }
+        write(snapshot, encode(profile.name(), profile.layout(), null));
     }
 
     void discard(String id) {
@@ -130,20 +184,22 @@ final class HudProfileFiles {
         return directory.resolve(id + ".json");
     }
 
-    static String encode(HudProfile profile) {
+    record Shared(String name, HudLayout layout, Double multiplier) {}
+
+    static String encode(String name, HudLayout layout, Double multiplier) {
         JsonObject object = new JsonObject();
         object.addProperty("version", 1);
-        object.addProperty("name", profile.name());
-        object.add("layout", HudLayoutJson.write(profile.layout()));
-        if (profile.multiplier() != null) {
-            object.addProperty("multiplier", profile.multiplier());
+        object.addProperty("name", name);
+        object.add("layout", HudLayoutJson.write(layout));
+        if (multiplier != null) {
+            object.addProperty("multiplier", multiplier);
         }
         String json = object.toString();
         checkSize(json);
         return json;
     }
 
-    static HudProfile decode(String id, String json) {
+    static Shared decode(String json) {
         JsonObject object = parse(json);
         if (!(object.get("version") instanceof JsonPrimitive version) || !version.isNumber() || !version.getAsString().equals("1")
                 || !(object.get("name") instanceof JsonPrimitive name) || !name.isString()
@@ -157,8 +213,9 @@ final class HudProfileFiles {
                 throw new IllegalArgumentException("Invalid HUD profile multiplier");
             }
             multiplier = number.getAsDouble();
+            HudProfile.checkMultiplier(multiplier);
         }
-        return new HudProfile(id, name.getAsString(), HudLayoutJson.read(layout), multiplier);
+        return new Shared(HudProfile.checkedName(name.getAsString()), HudLayoutJson.read(layout), multiplier);
     }
 
     private static String read(Path path) throws IOException {

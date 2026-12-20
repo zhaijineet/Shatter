@@ -9,6 +9,7 @@ import net.zhaiji.shatter.client.hud.HudRule.Link;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -25,32 +26,48 @@ final class HudElementInfo {
         boolean group = HudLayout.isGroup(id);
         String container = HudLayers.container(id);
         Component type = group ? text("kind.group", layout.members(id).size()) : container == null
-                ? text("kind.layer", HudPanelList.mod(id)) : text("kind.child", HudPanelList.mod(id), container);
+                ? text("kind.layer", HudPanelList.mod(id)) : text("kind.child", HudPanelList.mod(id), HudPanel.name(container, ""));
         boolean live = group ? layout.members(id).stream().anyMatch(HudLayers::displayed) : HudLayers.displayed(id);
         boolean preview = group ? layout.members(id).stream().anyMatch(HudLayers::previewing) : HudLayers.previewing(id);
         String state = layout.hidden(id) ? "hidden" : live ? "live" : preview ? "preview" : "absent";
+        List<Component> information = new ArrayList<>();
+        information.add(type);
+        information.add(text("state." + state));
+        HudBox current = space.box(layout, id);
+        if (current != null) {
+            information.add(text("info.current", describe(current)));
+        }
+        information.add(text("info.scale", number(space.scale(layout, id) * 100)));
+        if (initial.link() != Link.NONE && (rule.link() != initial.link() || !rule.parent().equals(initial.parent()))) {
+            information.add(text("info.initial", relation(layout, initial)));
+        }
+        if (rule.link() != Link.NONE) {
+            information.add(text("info.binding", relation(layout, rule)));
+            if (!editor.available(rule.parent())) {
+                information.add(text("binding.missing"));
+            }
+        } else if (layout.detached(id)) {
+            information.add(text("binding.detached"));
+        }
+        information.add(text("info.id", id));
+        if (container != null) {
+            information.add(text("info.container", container));
+        }
         String origin = group ? "group" : HudLayers.origin(id).name().toLowerCase(Locale.ROOT);
-        boolean missing = rule.link() != Link.NONE && !editor.available(rule.parent());
-        String binding = missing ? "missing" : layout.detached(id) ? "detached"
-                : rule.link() == initial.link() && rule.parent().equals(initial.parent()) ? "default" : "custom";
-        return List.of(Component.literal(id), type, text("state." + state), text("origin." + origin),
-                text("info.raw", describe(space.source(layout, id))),
-                text("info.current", describe(space.box(layout, id))), text("info.scale", number(space.scale(layout, id) * 100)),
-                text("info.initial", relation(layout, initial)), text("info.binding", relation(layout, rule)), text("binding." + binding));
+        information.add(text("origin." + origin));
+        HudBox source = space.source(layout, id);
+        if (source != null && !source.equals(current)) {
+            information.add(text("info.raw", describe(source)));
+        }
+        return information;
     }
 
     private static Component relation(HudLayout layout, HudRule rule) {
-        if (rule.link() == Link.NONE) {
-            return text("follow_none");
-        }
         Component mode = rule.link() == Link.GROUP ? text("group") : HudPanel.mode(rule.link());
         return text("follow_status", mode, HudPanel.name(rule.parent(), layout.groupName(rule.parent())));
     }
 
     private static Component describe(HudBox box) {
-        if (box == null) {
-            return text("info.unavailable");
-        }
         return Component.literal(number(box.width()) + " × " + number(box.height()) + "  (" + number(box.left()) + ", " + number(box.top()) + ")");
     }
 

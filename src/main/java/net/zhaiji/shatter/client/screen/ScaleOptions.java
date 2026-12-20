@@ -26,8 +26,11 @@ public final class ScaleOptions {
             this.minecraft.options.save();
         }));
         this.hudSize = rows.addChild(this.sizes.button(true, ScaleRules.hudSize(), value -> {
-            ScaleRules.setHudSize(value);
-            ClientEventHandler.refresh(this.minecraft);
+            if (ScaleRules.setHudSize(value)) {
+                ClientEventHandler.refresh(this.minecraft);
+            } else {
+                this.refresh();
+            }
         }));
     }
 

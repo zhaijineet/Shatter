@@ -2,6 +2,7 @@ package net.zhaiji.shatter.client.screen;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -35,7 +36,11 @@ import java.util.Locale;
 
 final class HudPanel {
     private enum Page { BASIC, LIST, RENAME, FOLLOW, TARGET, FOLLOWERS, POSITION, RESET, GLOBAL, CONFIRM, EXIT,
-        CAPTURE, TOOLS, DETAILS, ALIGN }
+        TOOLS, DETAILS, ALIGN, REPLACE }
+    private Page restorePage;
+    private List<String> pendingRestore = List.of();
+    private Button detachFollowers;
+    private Button restoreFollowers;
     private record Action(Component label, Runnable perform, boolean enabled) {}
     private static final int MAX_WIDTH = 296;
     private static final int NO_KEY = InputConstants.UNKNOWN.getValue();
@@ -58,8 +63,8 @@ final class HudPanel {
     private Page page = Page.BASIC;
     private static final List<Integer> DURATIONS = List.of(15, 30, 60, 120, 0);
     private int duration = 30;
-    private int captureSeconds;
     private boolean capturing;
+    private Component capturePrompt;
     private HudAlignment.Reference reference = HudAlignment.Reference.SELECTION;
     private String referenceId = "";
     private EditBox gap;
@@ -92,7 +97,7 @@ final class HudPanel {
 
     HudPanel(HudEditor editor) {
         this.editor = editor;
-        this.list = new HudPanelList(editor);
+        this.list = new HudPanelList(editor, this);
     }
 
     static Component text(String key, Object... arguments) {
@@ -135,7 +140,7 @@ final class HudPanel {
         Component heading = switch (page) {
             case CONFIRM -> text("confirm");
             case EXIT -> text("unsaved");
-            case TOOLS -> text("tools_unsaved");
+            case TOOLS -> capturePrompt;
             default -> title != null ? title : text("open");
         };
         return information.isEmpty() ? heading : CommonComponents.joinForNarration(heading, CommonComponents.joinLines(information));
@@ -168,7 +173,7 @@ final class HudPanel {
     }
 
     boolean movable() {
-        return page == Page.BASIC || page == Page.POSITION;
+        return page == Page.BASIC || page == Page.POSITION || page == Page.ALIGN;
     }
 
     boolean editing() {
@@ -180,10 +185,16 @@ final class HudPanel {
     }
 
     private void open(Page next) {
-        if ((page == Page.BASIC || page == Page.CAPTURE) && next == Page.LIST || next == Page.TARGET || next == Page.FOLLOWERS) {
+        if (page == Page.BASIC && next == Page.LIST || next == Page.TARGET || next == Page.FOLLOWERS && page != Page.REPLACE) {
             list.open(next == Page.TARGET ? targetMode : Link.NONE, next == Page.FOLLOWERS);
+            if (next == Page.LIST && !editor.editingGroup() && selection.isEmpty() && HudCapture.openResults()) {
+                list.view(HudPanelList.View.CAPTURE);
+            }
         } else if (next == Page.BASIC) {
             list.discard();
+        }
+        if (next == Page.DETAILS) {
+            copiedUntil = 0;
         }
         page = next;
         keyboard.setFocused(null);
@@ -197,9 +208,11 @@ final class HudPanel {
 
     void back() {
         open(switch (page) {
+            case REPLACE -> restorePage;
             case CONFIRM -> Page.GLOBAL;
-            case GLOBAL, RENAME -> Page.LIST;
-            case TARGET -> Page.FOLLOW;
+            case GLOBAL, RENAME, TOOLS -> Page.LIST;
+            case TARGET, FOLLOWERS, DETAILS -> Page.FOLLOW;
+            case ALIGN -> selection.size() == 1 ? Page.POSITION : Page.BASIC;
             default -> Page.BASIC;
         });
     }
@@ -219,7 +232,8 @@ final class HudPanel {
 
     private void refresh() {
         if (!editor.editingInput() && (layout != editor.layout() || !selection.equals(editor.selection()) || !group.equals(editor.groupId())
-                || page == Page.CAPTURE && capturing != HudCapture.active() || registered != HudLayers.ids() || origin != origin() || measured != measured())) {
+                || page == Page.LIST && list.view() == HudPanelList.View.CAPTURE && capturing != HudCapture.active()
+                || registered != HudLayers.ids() || origin != origin() || measured != measured())) {
             rebuild();
         }
     }
@@ -244,6 +258,8 @@ final class HudPanel {
         gap = null;
         rename = null;
         restorePosition = null;
+        detachFollowers = null;
+        restoreFollowers = null;
         lines = List.of();
         information.clear();
         title = null;
@@ -253,10 +269,10 @@ final class HudPanel {
         registered = HudLayers.ids();
         origin = origin();
         measured = measured();
-        if (page == Page.DETAILS && selection.size() != 1 || page == Page.ALIGN && selection.size() < 2
+        if (page == Page.DETAILS && selection.size() != 1 || page == Page.ALIGN && !editor.adjustable()
                 || page == Page.RESET && !editor.adjustable() && !editor.canResetSelected()
                 || page == Page.POSITION && (!editor.adjustable() || selection.size() != 1)
-                || (page == Page.FOLLOW || page == Page.TARGET) && editor.linkSources().isEmpty()
+                || (page == Page.FOLLOW && selection.size() != 1 || page == Page.TARGET) && editor.linkSources().isEmpty()
                 || page == Page.FOLLOWERS && editor.followers().isEmpty()) {
             page = Page.BASIC;
             index = -1;
@@ -267,11 +283,11 @@ final class HudPanel {
             case BASIC -> buildBasic();
             case LIST, TARGET, FOLLOWERS -> buildList();
             case FOLLOW -> buildFollow();
+            case REPLACE -> buildReplace();
             case RENAME -> buildRename();
             case EXIT -> buildExit();
             case TOOLS -> buildTools();
             case DETAILS -> buildDetails();
-            case CAPTURE -> buildCapture();
             case ALIGN -> buildAlignment();
             case POSITION -> buildPosition();
             case RESET, GLOBAL, CONFIRM -> buildReset();
@@ -326,11 +342,6 @@ final class HudPanel {
             toolbar.add(new Action(text("exit_group"), editor::back, true));
         }
         toolbar.add(new Action(text(editingGroup ? "choose_members" : "choose"), () -> open(Page.LIST), true));
-        if (selection.size() == 1) {
-            toolbar.add(new Action(text("details"), () -> open(Page.DETAILS), true));
-        } else if (selection.size() > 1) {
-            toolbar.add(new Action(text("align"), () -> open(Page.ALIGN), !editor.adjustableSelection().isEmpty()));
-        }
         toolbar.add(new Action(ScaleLabels.text("preview"), () -> {}, true));
         buttons(toolbar);
         preview = (Button) widgets.getLast();
@@ -346,29 +357,14 @@ final class HudPanel {
         } else if (!selection.isEmpty()) {
             information.add(text(selection.stream().allMatch(editor::locked) ? "locked" : "fixed", selectionName()));
         }
-        if (origin != null) {
+        if (origin == HudLayers.Origin.UNKNOWN || origin == HudLayers.Origin.FALLBACK) {
             boolean pending = origin == HudLayers.Origin.UNKNOWN && slider != null && layout.rule(editor.primary()).link() == Link.NONE;
             information.add(text(pending ? "origin.pending" : "origin." + origin.name().toLowerCase(Locale.ROOT)));
         }
-        if (selection.size() == 1 && !editingGroup && (editor.following(editor.primary()) || HudRule.initial(editor.primary()).link() != Link.NONE)) {
-            Component status = followStatus();
-            if (height < 320 && origin != null) {
-                Component combined = information.getLast().copy().append("  ·  ").append(status);
-                if (font.width(combined) <= panelWidth) {
-                    information.removeLast();
-                    status = combined;
-                }
-            }
-            information.add(status);
+        if (selection.size() == 1 && !editingGroup && (editor.following(editor.primary()) || layout.detached(editor.primary()))) {
+            information.add(followStatus());
         }
         bottom += information.size() * 13;
-        if (!selection.isEmpty()) {
-            buildRelations();
-        }
-        if (selection.isEmpty() && !editingGroup) {
-            buttons(List.of(new Action(text("capture"), () -> open(Page.CAPTURE), true),
-                    new Action(Component.translatable("shatter.profiles.title"), () -> requestTools(-1), true)));
-        }
         buttons(actions());
         if (!editingGroup) {
             buttons(List.of(new Action(CommonComponents.GUI_CANCEL, editor::back, true),
@@ -391,7 +387,11 @@ final class HudPanel {
             int stride = (panelWidth + 4) / count;
             for (int column = 0; column < count; column++) {
                 Action action = actions.get(index++);
-                button(left + column * stride, bottom, stride - 4, action.label(), action.perform()).active = action.enabled();
+                Button button = button(left + column * stride, bottom, stride - 4, action.label(), action.perform());
+                button.active = action.enabled();
+                if (!button.active && !measured) {
+                    button.setTooltip(Tooltip.create(text("unmeasured")));
+                }
             }
             bottom += 24;
         }
@@ -408,62 +408,40 @@ final class HudPanel {
         return text(editor.available(rule.parent()) ? "follow_status" : "follow_missing", mode(rule.link()), name(rule.parent()));
     }
 
-    private void buildRelations() {
-        boolean single = selection.size() == 1;
-        if (editor.editingGroup() && !single) {
-            return;
-        }
-        if (!editor.editingGroup()) {
-            List<String> sources = editor.linkSources();
-            boolean linked = selection.stream().anyMatch(editor::following);
-            Button follow = button(left, bottom, single ? half : panelWidth, text(linked ? "change_follow" : "follow"), () -> open(Page.FOLLOW));
-            follow.active = sources.stream().anyMatch(editor::following) || editor.canRestoreBinding()
-                    || measured && (single ? !sources.isEmpty() : sources.size() > 1);
-            if (!measured && !follow.active) {
-                follow.setTooltip(Tooltip.create(text("unmeasured")));
-            }
-        }
-        if (single) {
-            List<String> followers = editor.followers();
-            int width = editor.editingGroup() ? panelWidth : half;
-            Button count = button(left + panelWidth - width, bottom, width, text("followers", followers.size()), () -> open(Page.FOLLOWERS));
-            count.active = !followers.isEmpty();
-            if (count.active) {
-                List<Component> names = new ArrayList<>();
-                int limit = Math.clamp((height - 44) / 22, 1, 12);
-                for (String id : followers.subList(0, Math.min(followers.size(), limit))) {
-                    names.add(follower(name(id), layout.rule(id)));
-                }
-                if (followers.size() > limit) {
-                    names.add(text("followers_more", followers.size() - limit));
-                }
-                count.setTooltip(Tooltip.create(CommonComponents.joinLines(names)));
-            }
-        }
-        bottom += 24;
-    }
-
     private List<Action> actions() {
         List<Action> actions = new ArrayList<>();
         if (editor.editingGroup()) {
             actions.add(new Action(text("ungroup"), editor::ungroup, true));
         }
-        if (selection.isEmpty() || selection.stream().allMatch(editor::locked)) {
+        if (selection.isEmpty()) {
             return actions;
         }
-        if (selection.size() == 1 && editor.adjustable()) {
-            actions.add(new Action(text("locate"), () -> open(Page.POSITION), true));
-            if (HudLayout.isGroup(editor.primary())) {
-                actions.add(new Action(text("edit_group"), editor::enterGroup, true));
+        if (selection.size() == 1) {
+            if (editor.adjustable()) {
+                actions.add(new Action(text("locate"), () -> open(Page.POSITION), true));
+                if (HudLayout.isGroup(editor.primary())) {
+                    actions.add(new Action(text("edit_group"), editor::enterGroup, true));
+                }
             }
-        } else if (!editor.editingGroup()) {
+            int count = editor.followers().size();
+            Component relations = count == 0 ? text("relations") : text("relations_count", count);
+            actions.add(new Action(relations, () -> open(Page.FOLLOW), true));
+        } else {
             List<String> sources = editor.linkSources();
+            if (editor.adjustable()) {
+                actions.add(new Action(text("align"), () -> open(Page.ALIGN), measured));
+            }
             if (sources.size() > 1 && sources.stream().noneMatch(id -> HudLayout.isGroup(id) || layout.rule(id).link() == Link.FULL)) {
                 actions.add(new Action(text("group"), editor::group, measured));
             }
+            boolean linked = sources.stream().anyMatch(editor::following);
+            if (linked || sources.size() > 1) {
+                actions.add(new Action(text(linked ? "change_follow" : "follow"), () -> open(Page.FOLLOW), linked || measured));
+            }
         }
-        actions.add(new Action(text("reset"), () -> open(Page.RESET),
-                editor.canResetSelected() || editor.canResetPosition() || editor.canResetScale()));
+        if (editor.canResetSelected() || editor.canResetPosition() || editor.canResetScale()) {
+            actions.add(new Action(text("reset"), () -> open(Page.RESET), true));
+        }
         if (editor.space().outside(layout, editor.movable())) {
             actions.add(new Action(text("recover"), editor::recover, true));
         }
@@ -473,26 +451,76 @@ final class HudPanel {
     private void buildFollow() {
         List<String> sources = editor.linkSources();
         boolean single = selection.size() == 1;
-        title = text("follow_title", single ? selectionName() : text("unlocked", sources.size()));
-        if (single) {
+        title = single ? text("relations_title", selectionName()) : text("follow_title", text("unlocked", sources.size()));
+        if (single && !editor.editingGroup() && (editor.following(editor.primary()) || layout.detached(editor.primary()))) {
             information.add(followStatus());
         }
-        boolean linked = sources.stream().anyMatch(editor::following);
-        boolean restore = editor.canRestoreBinding();
-        top = Math.max(6, (height - 68 - (linked || restore ? 24 : 0) - information.size() * 13) / 2);
+        HudRelation self = single ? HudRelation.inspect(editor, editor.primary(), false) : null;
+        List<HudRelation> links = selection.stream().filter(editor::following)
+                .map(id -> single ? self : HudRelation.inspect(editor, id, false)).toList();
+        boolean linked = !links.isEmpty();
+        boolean restore = single && self.changedDefault();
+        if (restore) {
+            information.add(text("info.initial", followStatus(HudRule.initial(editor.primary()))));
+            if (!self.canRestore()) {
+                information.add(self.hint(true));
+            }
+        }
+        boolean modes = sources.size() >= (single ? 1 : 2);
+        HudRule rule = single ? layout.rule(editor.primary()) : null;
+        boolean hasParent = single && rule.link() != Link.NONE && editor.available(rule.parent());
+        List<String> followers = editor.followers();
+        int navigationCount = (hasParent ? 1 : 0) + (followers.isEmpty() ? 0 : 1);
+        int rows = (modes ? 1 : 0) + (linked || restore ? 1 : 0) + (single ? 1 : 0) + (navigationCount == 2 ? 1 : 0);
+        top = Math.max(6, (height - 40 - rows * 24 - information.size() * 13) / 2);
         int row = top + 20 + information.size() * 13;
-        modeButton(left, row, Link.FOLLOW);
-        modeButton(left + half + 4, row, Link.FULL);
-        row += 24;
+        if (modes) {
+            modeButton(left, row, Link.FOLLOW);
+            modeButton(left + half + 4, row, Link.FULL);
+            row += 24;
+        }
         if (linked) {
-            button(left, row, restore ? half : panelWidth, text("unfollow"), () -> applyAndReturn(editor::detachSelf));
+            List<String> eligible = links.stream().filter(HudRelation::canDetach).map(HudRelation::id).toList();
+            Button detach = button(left, row, restore ? half : panelWidth, text("unfollow"),
+                    () -> editor.detach(eligible));
+            detach.active = !eligible.isEmpty();
+            if (!detach.active) {
+                detach.setTooltip(Tooltip.create(links.getFirst().hint(false)));
+            }
         }
         if (restore) {
             int width = linked ? half : panelWidth;
-            button(left + panelWidth - width, row, width, text("restore_binding"), () -> applyAndReturn(editor::restoreBinding))
-                    .setTooltip(Tooltip.create(followStatus(HudRule.initial(editor.primary()))));
+            Button reset = button(left + panelWidth - width, row, width, text("restore_binding"),
+                    () -> requestRestore(List.of(self.id())));
+            reset.active = self.canRestore();
+            reset.setTooltip(Tooltip.create(self.canRestore() ? followStatus(HudRule.initial(self.id())) : self.hint(true)));
         }
         if (linked || restore) {
+            row += 24;
+        }
+        if (single) {
+            if (hasParent) {
+                Component label = text(rule.link() == Link.GROUP ? "locate_group" : "select_parent");
+                button(left, row, half, label, () -> applyAndReturn(editor::selectParent));
+            }
+            if (!followers.isEmpty()) {
+                int column = hasParent ? left + half + 4 : left;
+                Button count = button(column, row, half, text("followers", followers.size()), () -> open(Page.FOLLOWERS));
+                List<Component> names = new ArrayList<>();
+                int limit = Math.clamp((height - 44) / 22, 1, 12);
+                for (String id : followers.subList(0, Math.min(followers.size(), limit))) {
+                    names.add(HudRelation.label(layout, editor.primary(), id));
+                }
+                if (followers.size() > limit) {
+                    names.add(text("followers_more", followers.size() - limit));
+                }
+                count.setTooltip(Tooltip.create(CommonComponents.joinLines(names)));
+            }
+            if (navigationCount == 2) {
+                row += 24;
+            }
+            int width = navigationCount == 1 ? half : panelWidth;
+            button(left + panelWidth - width, row, width, text("details"), () -> open(Page.DETAILS));
             row += 24;
         }
         button(left, row, panelWidth, CommonComponents.GUI_BACK, this::back);
@@ -515,9 +543,27 @@ final class HudPanel {
             case FOLLOWERS -> text("followers_title", name(editor.primary()));
             default -> text(editor.editingGroup() ? "members" : "elements");
         };
+        boolean recent = options && list.view() == HudPanelList.View.CAPTURE;
         int row = height - 26;
-        list.init(left, panelWidth, row - (options ? 30 : 6));
-        search = new EditBox(font, left, 24, options ? panelWidth - 84 : panelWidth, 20, text("search"));
+        int searchRow = options ? 48 : 24;
+        if (options) {
+            int stride = (panelWidth + 4) / 3;
+            for (HudPanelList.View view : HudPanelList.View.values()) {
+                Component label = text("view_" + view.name().toLowerCase(Locale.ROOT));
+                if (view == list.view()) {
+                    label = label.copy().withStyle(ChatFormatting.UNDERLINE);
+                }
+                Button tab = button(left + stride * view.ordinal(), 24, stride - 4, label, () -> {
+                    list.view(view);
+                    rebuild();
+                });
+                if (view == HudPanelList.View.CAPTURE) {
+                    tab.setTooltip(Tooltip.create(text("capture_hint")));
+                }
+            }
+        }
+        list.init(left, searchRow + 32, panelWidth, row - (recent || page == Page.FOLLOWERS ? 30 : 6));
+        search = new EditBox(font, left, searchRow, options ? panelWidth - 84 : panelWidth, 20, text("search"));
         search.setMaxLength(128);
         search.setValue(list.query());
         search.setHint(text("search").copy().withStyle(ChatFormatting.GRAY));
@@ -526,31 +572,38 @@ final class HudPanel {
         search.setTooltipDelay(Duration.ofMillis(650));
         widgets.add(search);
         if (options) {
-            button(left + panelWidth - 80, 24, 80, text(list.advanced() ? "filter_basic" : "filter_all"), () -> {
+            button(left + panelWidth - 80, searchRow, 80, text(list.advanced() ? "filter_basic" : "filter_all"), () -> {
                 list.toggleAdvanced();
                 rebuild();
             });
         }
         widgets.add(list);
         if (page == Page.FOLLOWERS) {
-            int count = editor.detachableFollowers().size();
-            Button detach = button(left, row, half, text("unfollow_children", count), () -> applyAndReturn(editor::detachFollowers));
-            detach.active = count > 0;
-            detach.setTooltip(Tooltip.create(text("unfollow_children_hint")));
-            button(left + half + 4, row, half, CommonComponents.GUI_BACK, this::back);
+            boolean restore = list.hasRestores();
+            detachFollowers = button(left, row - 24, restore ? half : panelWidth, Component.empty(), () -> changeFollowers(list.scope(), false));
+            if (restore) {
+                restoreFollowers = button(left + half + 4, row - 24, half, Component.empty(), () -> changeFollowers(list.scope(), true));
+            }
+            updateFollowerButtons();
+            button(left, row, panelWidth, CommonComponents.GUI_BACK, this::back);
         } else if (page == Page.TARGET) {
             button(left, row, panelWidth, CommonComponents.GUI_BACK, this::back);
         } else {
-            if (options) {
-                button(left, row - 24, half, text("view_" + list.view().name().toLowerCase(Locale.ROOT)), () -> {
-                    var views = HudPanelList.View.values();
-                    list.view(views[(list.view().ordinal() + 1) % views.length]);
-                    rebuild();
-                });
-                button(left + half + 4, row - 24, half, text("global_reset"), () -> open(Page.GLOBAL)).active = !layout.empty();
+            if (recent) {
+                buildCapture(row - 24);
             }
-            button(left, row, half, CommonComponents.GUI_CANCEL, this::back);
-            button(left + half + 4, row, half, text("confirm_selection"), () -> {
+            int stride = (panelWidth + 4) / (options ? 3 : 2);
+            if (options) {
+                button(left, row, stride - 4, text("global_reset"), () -> {
+                    if (list.hasChanges()) {
+                        editor.showMessage("capture_list_changes");
+                    } else {
+                        open(Page.GLOBAL);
+                    }
+                }).active = !layout.empty();
+            }
+            button(left + panelWidth + 4 - 2 * stride, row, stride - 4, CommonComponents.GUI_CANCEL, this::back);
+            button(left + panelWidth + 4 - stride, row, stride - 4, text("confirm_selection"), () -> {
                 list.apply();
                 open(Page.BASIC);
             });
@@ -558,45 +611,108 @@ final class HudPanel {
         bottom = height;
     }
 
-    private void buildCapture() {
-        capturing = HudCapture.active();
-        title = text("capture");
-        top = Math.max(4, (height - 128) / 2);
-        information.add(text("capture_hint"));
-        int row = top + 34;
-        Component time = duration == 0 ? text("capture_manual") : text("capture_time", duration);
-        button(left, row, panelWidth, time, () -> {
-            duration = DURATIONS.get((DURATIONS.indexOf(duration) + 1) % DURATIONS.size());
-            rebuild();
-        }).active = !capturing;
-        button(left, row + 24, panelWidth, text(capturing ? "capture_stop" : "capture_start"), () -> {
-            if (capturing) {
-                HudCapture.stop();
-                rebuild();
-            } else {
-                requestTools(duration);
+    void updateFollowerButtons() {
+        if (detachFollowers != null) {
+            List<HudRelation> scope = list.scope();
+            updateFollowerButton(detachFollowers, scope, false);
+            if (restoreFollowers != null) {
+                updateFollowerButton(restoreFollowers, scope, true);
             }
-        });
-        button(left, row + 48, half, text("capture_records"), () -> {
-            open(Page.LIST);
-            list.view(HudPanelList.View.CAPTURE);
-            rebuild();
-        });
-        button(left + half + 4, row + 48, half, text("capture_clear"), () -> {
-            HudCapture.clear();
-            rebuild();
-        }).active = !capturing && !HudCapture.ids().isEmpty();
-        button(left, row + 72, panelWidth, CommonComponents.GUI_BACK, this::back);
-        bottom = row + 92;
+        }
     }
 
-    private void requestTools(int seconds) {
-        captureSeconds = seconds;
-        if (Minecraft.getInstance().screen instanceof ScaleAdjustmentScreen screen) {
+    private void updateFollowerButton(Button button, List<HudRelation> scope, boolean restoring) {
+        long count = scope.stream().filter(relation -> restoring ? relation.canRestore() : relation.canDetach()).count();
+        button.active = count > 0;
+        button.setMessage(text(restoring ? "restore_children" : "unfollow_children", list.scopeLabel(), count));
+        Component hint = text(restoring ? "restore_children_hint" : "unfollow_children_hint", list.scopeLabel());
+        if (!button.active && !scope.isEmpty()) {
+            HudRelation blocked = scope.stream().filter(relation -> restoring ? relation.changedDefault()
+                    : layout.rule(relation.id()).parent().equals(editor.primary())).findFirst().orElse(scope.getFirst());
+            hint = CommonComponents.joinLines(List.of(hint, blocked.hint(restoring)));
+        }
+        button.setTooltip(Tooltip.create(hint));
+    }
+
+    void changeFollowers(List<HudRelation> scope, boolean restoring) {
+        List<String> ids = scope.stream().filter(relation -> restoring ? relation.canRestore() : relation.canDetach())
+                .map(HudRelation::id).toList();
+        if (ids.isEmpty()) {
+            if (!scope.isEmpty()) {
+                editor.notify(scope.getFirst().hint(restoring));
+            }
+        } else if (restoring) {
+            requestRestore(ids);
+        } else {
+            editor.detach(ids);
+        }
+    }
+
+    private void requestRestore(List<String> ids) {
+        if (ids.stream().noneMatch(id -> HudRelation.replaces(layout, id))) {
+            editor.restoreBindings(ids);
+            return;
+        }
+        restorePage = page;
+        pendingRestore = ids;
+        open(Page.REPLACE);
+    }
+
+    private void buildReplace() {
+        List<String> replaced = pendingRestore.stream().filter(id -> HudRelation.replaces(layout, id)).toList();
+        title = text("relation.confirm", pendingRestore.size(), replaced.size());
+        int limit = Math.clamp((height - 70) / 26, 1, 8);
+        for (String id : replaced.subList(0, Math.min(limit, replaced.size()))) {
+            information.add(name(id));
+            information.add(text("relation.change", followStatus(layout.rule(id)), followStatus(HudRule.initial(id))));
+        }
+        if (replaced.size() > limit) {
+            information.add(text("relation.more", replaced.size() - limit));
+        }
+        top = Math.max(6, (height - 44 - information.size() * 13) / 2);
+        int row = top + 22 + information.size() * 13;
+        button(left, row, half, CommonComponents.GUI_CANCEL, this::back);
+        button(left + half + 4, row, half, text("restore_binding"), () -> {
+            editor.restoreBindings(pendingRestore);
+            back();
+        });
+        bottom = row + 20;
+    }
+
+    private void buildCapture(int row) {
+        capturing = HudCapture.active();
+        if (capturing) {
+            button(left, row, panelWidth, text("capture_stop"), () -> {
+                HudCapture.stop();
+                rebuild();
+            });
+            return;
+        }
+        boolean records = !HudCapture.ids().isEmpty();
+        int stride = (panelWidth + 4) / (records ? 3 : 2);
+        Component time = duration == 0 ? text("capture_manual") : text("capture_time", duration);
+        button(left, row, stride - 4, time, () -> {
+            duration = DURATIONS.get((DURATIONS.indexOf(duration) + 1) % DURATIONS.size());
+            rebuild();
+        });
+        button(left + stride, row, stride - 4, text("capture_start"), this::startCapture)
+                .setTooltip(Tooltip.create(text("capture_hint")));
+        if (records) {
+            button(left + stride * 2, row, stride - 4, text("capture_clear"), () -> {
+                HudCapture.clear();
+                rebuild();
+            });
+        }
+    }
+
+    private void startCapture() {
+        if (list.hasChanges()) {
+            editor.showMessage("capture_list_changes");
+        } else if (Minecraft.getInstance().screen instanceof ScaleAdjustmentScreen screen) {
             if (editor.changed() || screen.scaleChanged()) {
                 open(Page.TOOLS);
             } else {
-                screen.leaveForTools(false, seconds);
+                screen.leaveForTools(false, duration);
             }
         }
     }
@@ -605,64 +721,120 @@ final class HudPanel {
         if (!(Minecraft.getInstance().screen instanceof ScaleAdjustmentScreen screen)) {
             return;
         }
-        lines = font.split(text("tools_unsaved"), panelWidth);
-        top = (height - lines.size() * 11 - 56) / 2;
+        boolean both = editor.changed() && screen.scaleChanged();
+        capturePrompt = text(both ? "tools_unsaved" : editor.changed() ? "capture_layout_unsaved" : "capture_scale_unsaved");
+        lines = font.split(capturePrompt, panelWidth);
+        top = (height - lines.size() * 11 - (both ? 80 : 56)) / 2;
         int row = top + lines.size() * 11 + 12;
-        button(left, row, half, text("save_layout"), () -> screen.leaveForTools(true, captureSeconds));
+        button(left, row, half, text("save_layout"), () -> screen.leaveForTools(true, duration));
         button(left + half + 4, row, half, text("discard_layout").copy().withStyle(ChatFormatting.RED),
-                () -> screen.leaveForTools(false, captureSeconds));
+                () -> screen.leaveForTools(false, duration));
+        if (both) {
+            row += 24;
+            button(left, row, panelWidth, text("capture_layout_only"), () -> screen.captureWithLayoutOnly(duration));
+        }
         button(left, row + 24, panelWidth, text("keep_editing"), this::back);
         bottom = row + 44;
+    }
+
+    private Button copyId;
+    private long copiedUntil;
+
+    private List<Component> details() {
+        return HudElementInfo.describe(editor, editor.primary());
+    }
+
+    private void refreshDetails() {
+        if (copiedUntil != 0 && Util.getMillis() >= copiedUntil) {
+            copiedUntil = 0;
+            copyId.setMessage(text("copy_id"));
+        }
+        List<Component> details = details();
+        if (details.size() != information.size()) {
+            rebuild();
+        } else {
+            information.clear();
+            information.addAll(details);
+        }
     }
 
     private void buildDetails() {
         String id = editor.primary();
         title = name(id);
-        information.addAll(HudElementInfo.describe(editor, id));
-        top = Math.max(4, (height - 42 - information.size() * 13) / 2);
+        information.addAll(details());
+        top = Math.max(4, (height - 40 - information.size() * 13) / 2);
         int row = top + 20 + information.size() * 13;
-        int stride = (panelWidth + 4) / 3;
-        button(left, row, stride - 4, text("copy_id"), () -> {
+        copyId = button(left, row, half, text(copiedUntil == 0 ? "copy_id" : "id_copied"), () -> {
             Minecraft.getInstance().keyboardHandler.setClipboard(id);
-            editor.showMessage("id_copied");
+            copiedUntil = Util.getMillis() + 1500;
+            copyId.setMessage(text("id_copied"));
         });
-        HudRule rule = layout.rule(id);
-        button(left + stride, row, stride - 4, text("select_parent"), () -> applyAndReturn(editor::selectParent))
-                .active = rule.link() != Link.NONE && editor.available(rule.parent());
-        button(left + stride * 2, row, stride - 4, CommonComponents.GUI_BACK, this::back);
+        button(left + half + 4, row, half, CommonComponents.GUI_BACK, this::back);
         bottom = row + 20;
     }
 
+    boolean aligning() {
+        return page == Page.ALIGN;
+    }
+
+    HudAlignment.Reference alignmentReference() {
+        return selection.size() == 1 ? HudAlignment.Reference.SCREEN : reference;
+    }
+
+    String alignmentElement() {
+        return switch (alignmentReference()) {
+            case LOCKED -> referenceId;
+            case FIRST -> HudAlignment.firstReference(layout, selection, editor.editingGroup());
+            default -> "";
+        };
+    }
+
     private void buildAlignment() {
-        title = text("align");
-        top = Math.max(4, (height - 183) / 2);
-        int row = top + 16;
-        List<String> locked = editor.ids().stream().filter(editor::editable).filter(editor::locked).toList();
-        if (!locked.contains(referenceId)) {
-            referenceId = locked.isEmpty() ? "" : locked.getFirst();
-        }
-        if (locked.isEmpty() && reference == HudAlignment.Reference.LOCKED) {
-            reference = HudAlignment.Reference.SELECTION;
-        }
-        Component label = text("align.ref_" + reference.name().toLowerCase(Locale.ROOT));
-        button(left, row, reference == HudAlignment.Reference.LOCKED ? half : panelWidth, label, () -> {
-            var values = HudAlignment.Reference.values();
-            reference = values[(reference.ordinal() + 1) % values.length];
-            rebuild();
-        });
-        if (reference == HudAlignment.Reference.LOCKED) {
-            button(left + half + 4, row, half, name(referenceId), () -> {
-                referenceId = locked.get((locked.indexOf(referenceId) + 1) % locked.size());
+        boolean single = selection.size() == 1;
+        if (single) {
+            title = text("align.ref_screen");
+        } else {
+            List<String> locked = editor.ids().stream().filter(editor::editable).filter(editor::locked).filter(editor::measured).toList();
+            if (!locked.contains(referenceId)) {
+                referenceId = locked.isEmpty() ? "" : locked.getFirst();
+            }
+            if (locked.isEmpty() && reference == HudAlignment.Reference.LOCKED) {
+                reference = HudAlignment.Reference.SELECTION;
+            }
+            String element = alignmentElement();
+            title = reference != HudAlignment.Reference.LOCKED && !editor.primary().equals(element)
+                    ? text("align.match_first", name(editor.primary())) : text("count", selection.size());
+            int row = top + 16;
+            Component label = reference == HudAlignment.Reference.FIRST ? text("align.ref_first", name(element))
+                    : text("align.ref_" + reference.name().toLowerCase(Locale.ROOT));
+            button(left, row, reference == HudAlignment.Reference.LOCKED ? half : panelWidth, label, () -> {
+                var values = HudAlignment.Reference.values();
+                reference = values[(reference.ordinal() + 1) % values.length];
                 rebuild();
-            }).setTooltip(Tooltip.create(Component.literal(referenceId)));
+            });
+            if (reference == HudAlignment.Reference.LOCKED) {
+                button(left + half + 4, row, half, name(referenceId), () -> {
+                    referenceId = locked.get((locked.indexOf(referenceId) + 1) % locked.size());
+                    rebuild();
+                }).setTooltip(Tooltip.create(Component.literal(referenceId)));
+            }
         }
-        bottom = row + 24;
+        bottom = top + 16 + (single ? 0 : 24);
         alignmentRow(HudAlignment.Action.LEFT, HudAlignment.Action.CENTER_X, HudAlignment.Action.RIGHT);
         alignmentRow(HudAlignment.Action.TOP, HudAlignment.Action.CENTER_Y, HudAlignment.Action.BOTTOM);
-        alignmentRow(HudAlignment.Action.DISTRIBUTE_X, HudAlignment.Action.DISTRIBUTE_Y);
-        alignmentRow(HudAlignment.Action.MATCH_WIDTH, HudAlignment.Action.MATCH_HEIGHT);
+        if (!single) {
+            alignmentRow(HudAlignment.Action.DISTRIBUTE_X, HudAlignment.Action.DISTRIBUTE_Y);
+            alignmentRow(HudAlignment.Action.MATCH_WIDTH, HudAlignment.Action.MATCH_HEIGHT);
+            buildSpacing();
+        }
+        button(left, bottom, panelWidth, CommonComponents.GUI_BACK, this::back);
+        bottom += 20;
+    }
+
+    private void buildSpacing() {
         int stride = (panelWidth + 4) / 3;
-        gap = new EditBox(font, left + 1, bottom + 1, stride - 6, 18, text("align.spacing"));
+        int unitWidth = font.width(text("align.unit"));
+        gap = new EditBox(font, left + 1, bottom + 1, Math.max(28, stride - unitWidth - 11), 18, text("align.spacing"));
         gap.setMaxLength(8);
         gap.setFilter(value -> value.matches("[0-9]*[.]?[0-9]*"));
         gap.setValue(spacing);
@@ -671,8 +843,6 @@ final class HudPanel {
         alignmentButton(HudAlignment.Action.GAP_X, 1, stride);
         alignmentButton(HudAlignment.Action.GAP_Y, 2, stride);
         bottom += 24;
-        button(left, bottom, panelWidth, CommonComponents.GUI_BACK, this::back);
-        bottom += 20;
     }
 
     private void alignmentRow(HudAlignment.Action... actions) {
@@ -690,8 +860,8 @@ final class HudPanel {
                 boolean fixed = action == HudAlignment.Action.GAP_X || action == HudAlignment.Action.GAP_Y;
                 double distance = fixed ? Double.parseDouble(spacing) : 0;
                 editor.arrange(HudAlignment.apply(editor.space(), editor.layout(), editor.selection(), editor.editingGroup(),
-                        action, reference, referenceId, distance));
-                open(Page.BASIC);
+                        action, alignmentReference(), referenceId, distance));
+                back();
             } catch (NumberFormatException invalid) {
                 editor.notify(Component.translatable("shatter.hud.align.error.gap"));
             } catch (IllegalArgumentException invalid) {
@@ -719,17 +889,20 @@ final class HudPanel {
     }
 
     private void buildRename() {
-        top = (height - 66) / 2;
+        int formWidth = Math.min(220, panelWidth);
+        int formLeft = (width - formWidth) / 2;
+        int buttonWidth = (formWidth - 4) / 2;
+        top = (height - 64) / 2;
         title = text("rename_group");
-        rename = new EditBox(font, left, top + 18, panelWidth, 20, title);
+        rename = new EditBox(font, formLeft + 1, top + 19, formWidth - 2, 18, title);
         rename.setMaxLength(HudLayout.MAX_GROUP_NAME_LENGTH * 2);
         rename.setFilter(value -> value.codePointCount(0, value.length()) <= HudLayout.MAX_GROUP_NAME_LENGTH);
         rename.setHint(name(renameTarget, "").copy().withStyle(ChatFormatting.GRAY));
         rename.setValue(renameValue);
         rename.setResponder(value -> renameValue = value);
         widgets.add(rename);
-        button(left, top + 44, half, CommonComponents.GUI_CANCEL, this::back);
-        button(left + half + 4, top + 44, half, CommonComponents.GUI_DONE, this::confirmRename);
+        button(formLeft, top + 44, buttonWidth, CommonComponents.GUI_CANCEL, this::back);
+        button(formLeft + buttonWidth + 4, top + 44, buttonWidth, CommonComponents.GUI_DONE, this::confirmRename);
         bottom = top + 64;
     }
 
@@ -762,6 +935,10 @@ final class HudPanel {
 
     private void buildPosition() {
         buildOffsets();
+        if (measured) {
+            button(left, bottom, panelWidth, text("align.screen"), () -> open(Page.ALIGN));
+            bottom += 24;
+        }
         restorePosition = button(left, bottom, half, text("position"), editor::resetPosition);
         restorePosition.active = editor.canResetPosition();
         button(left + half + 4, bottom, half, CommonComponents.GUI_BACK, this::back);
@@ -840,6 +1017,9 @@ final class HudPanel {
 
     void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         refresh();
+        if (page == Page.DETAILS && !editing()) {
+            refreshDetails();
+        }
         if (draggingSlider()) {
             slider.setPercent(editor.percent());
             slider.render(graphics, mouseX, mouseY, partialTick);
@@ -853,17 +1033,13 @@ final class HudPanel {
                 screen.renderBackground(graphics, mouseX, mouseY, partialTick);
             }
         }
-        if (page == Page.LIST) {
-            Component count = text("count", list.count());
+        if (page == Page.LIST || page == Page.FOLLOWERS) {
+            Component count = text("selection_count", list.count());
             int split = left + panelWidth - font.width(count);
             AbstractWidget.renderScrollingString(graphics, font, title, left, left, top + 2, split - 6, top + 13, 0xFFFFFF);
             graphics.drawString(font, count, split, top + 3, 0xFFFFFF);
         } else if (title != null) {
             line(graphics, title, top + (listing() ? 2 : 0));
-        }
-        if (page == Page.DETAILS) {
-            information.clear();
-            information.addAll(HudElementInfo.describe(editor, editor.primary()));
         }
         if (!information.isEmpty()) {
             int y = page == Page.BASIC ? (slider == null ? preview : slider).getBottom() + 5 : top + 16;
@@ -876,6 +1052,10 @@ final class HudPanel {
         for (FormattedCharSequence line : lines) {
             graphics.drawCenteredString(font, line, left + panelWidth / 2, row, 0xFFFFFF);
             row += 11;
+        }
+        if (gap != null) {
+            AbstractWidget.renderScrollingString(graphics, font, text("align.unit"), gap.getRight() + 4,
+                    gap.getY(), left + (panelWidth + 4) / 3 - 3, gap.getBottom(), 0xFFFFFF);
         }
         if (page == Page.POSITION && horizontal != null) {
             int heading = top + (title == null ? 0 : 16);
@@ -893,6 +1073,13 @@ final class HudPanel {
         for (AbstractWidget widget : widgets) {
             widget.render(graphics, mouseX, mouseY, partialTick);
         }
+    }
+
+    void renderMessage(GuiGraphics graphics, Component message) {
+        int row = listing() ? top + 2 : top > height - bottom ? top - 15 : bottom + 4;
+        row = Math.clamp(row, 2, height - 13);
+        graphics.fill(left - 2, row - 2, left + panelWidth + 2, row + 12, 0xFF161616);
+        AbstractWidget.renderScrollingString(graphics, font, message, left, row, left + panelWidth, row + 11, 0xFFFF80);
     }
 
     private void line(GuiGraphics graphics, Component message, int y) {
@@ -1129,7 +1316,7 @@ final class HudPanel {
         if (list.isFocused() && list.move(keyCode)) {
             return true;
         }
-        if (keyboard.navigate(keyCode, modifiers, movable())) {
+        if (keyboard.navigate(keyCode, modifiers, movable() && !aligning())) {
             if (keyboard.getFocused() instanceof EditBox input) {
                 focus(input);
             }
@@ -1139,8 +1326,7 @@ final class HudPanel {
     }
 
     private boolean blocksShortcuts() {
-        return page == Page.EXIT || page == Page.RENAME || page == Page.TOOLS || page == Page.ALIGN
-                || page == Page.CAPTURE || page == Page.DETAILS;
+        return page == Page.EXIT || page == Page.RENAME || page == Page.REPLACE || page == Page.TOOLS || page == Page.ALIGN || page == Page.DETAILS;
     }
 
     boolean keyReleased(int keyCode, int scanCode, int modifiers) {
@@ -1170,7 +1356,7 @@ final class HudPanel {
                 editor.back();
             }
         } else if (list.isFocused()) {
-            if (list.activate()) {
+            if (list.activate(keyCode)) {
                 open(Page.BASIC);
             }
         } else if (slider != null && slider.isFocused()) {

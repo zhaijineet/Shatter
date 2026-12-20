@@ -103,6 +103,7 @@ final class HudCanvas {
         double vertical = mouseY / ratio;
         String nearby = "";
         String overlay = "";
+        String nearbyOverlay = "";
         if (editor.selection().size() == 1) {
             String selected = editor.primary();
             if (editor.editable(selected) && (mode == HitMode.LOCK || !editor.locked(selected))) {
@@ -127,20 +128,28 @@ final class HudCanvas {
             if (box == null) {
                 continue;
             }
-            if (box.contains(horizontal, vertical, 0)) {
-                if (layout.rule(id).link() == Link.FULL && !editor.selected(id)) {
-                    if (overlay.isEmpty()) {
-                        overlay = target;
-                    }
-                    continue;
-                }
-                return target;
+            boolean exact = box.contains(horizontal, vertical, 0);
+            if (!exact && !box.contains(horizontal, vertical, 3 / ratio)) {
+                continue;
             }
-            if (nearby.isEmpty() && box.contains(horizontal, vertical, 3 / ratio)) {
+            boolean defer = layout.rule(id).link() == Link.FULL && !editor.selected(id);
+            if (exact) {
+                if (!defer) {
+                    return target;
+                }
+                if (overlay.isEmpty()) {
+                    overlay = target;
+                }
+            } else if (!defer && nearby.isEmpty()) {
                 nearby = target;
+            } else if (defer && nearbyOverlay.isEmpty()) {
+                nearbyOverlay = target;
             }
         }
-        return overlay.isEmpty() ? nearby : overlay;
+        if (!overlay.isEmpty()) {
+            return overlay;
+        }
+        return nearby.isEmpty() ? nearbyOverlay : nearby;
     }
 
     private static List<Handle> handles(HudBox range, double ratio) {
@@ -350,7 +359,7 @@ final class HudCanvas {
         double ratio = ratio();
         HudTransform projection = new HudTransform(ratio, 0, 0);
         HudBox range = marquee == null ? space.resizeBounds(layout, editor.movable()) : null;
-        List<Handle> handles = handles(range, ratio);
+        List<Handle> handles = panel.modal() ? List.of() : handles(range, ratio);
         boolean onCanvas = !panel.blocks(mouseX, mouseY) && !busy();
         boolean locking = onCanvas && !editor.editingGroup() && editor.modifiers.lock();
         Corner corner = busy() ? gesture.corner() : onCanvas && !locking ? hitHandle(handles, mouseX, mouseY) : null;
@@ -378,11 +387,6 @@ final class HudCanvas {
                 int column = Math.clamp((int) Math.ceil(projected.right()) + 2, 0, graphics.guiWidth() - LOCK_WIDTH);
                 int row = Math.clamp((int) Math.floor(projected.top()) - LOCK_HEIGHT / 2, 0, graphics.guiHeight() - LOCK_HEIGHT);
                 drawLock(graphics, column, row);
-                if (onCanvas && mouseX >= column && mouseX < column + LOCK_WIDTH && mouseY >= row && mouseY < row + LOCK_HEIGHT) {
-                    Component message = KeyMappings.HUD_LOCK.isUnbound() ? HudPanel.text("unlock_fallback")
-                            : HudPanel.text("unlock_hint", KeyMappings.HUD_LOCK.getTranslatedKeyMessage());
-                    Minecraft.getInstance().screen.setTooltipForNextRenderPass(message);
-                }
             }
             boolean highlighted = marquee == null ? selected || linked || id.equals(hover)
                     : !locked && (candidates.contains(id) || gesture.additive() && selected);
@@ -400,6 +404,27 @@ final class HudCanvas {
         } else if (range != null) {
             boolean estimated = selection.size() == 1 && !editor.visible(selection.getFirst());
             frame(graphics, range.transform(projection), SELECTED, estimated);
+        }
+        if (panel.aligning()) {
+            HudBox reference = switch (panel.alignmentReference()) {
+                case SCREEN -> new HudBox(0, 0, space.width(), space.height());
+                case SELECTION -> {
+                    HudBox bounds = range;
+                    for (String id : selection) {
+                        if (editor.locked(id) && layout.rule(id).link() != Link.FULL) {
+                            HudBox box = space.box(layout, id);
+                            if (box != null) {
+                                bounds = bounds == null ? box : bounds.union(box);
+                            }
+                        }
+                    }
+                    yield bounds;
+                }
+                case FIRST, LOCKED -> space.box(layout, panel.alignmentElement());
+            };
+            if (reference != null) {
+                frame(graphics, reference.transform(projection), GUIDE, false);
+            }
         }
         if (Double.isFinite(snap.guideX())) {
             int column = (int) Math.round(snap.guideX() * ratio);

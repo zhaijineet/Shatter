@@ -88,6 +88,20 @@ public final class HudAlignmentTests {
         close(SPACE.box(height, LAST).width(), 40);
         close(SPACE.box(height, FIRST).width(), 40);
         check(height.rule(MIDDLE).equals(HudRule.DEFAULT));
+        for (Reference reference : List.of(Reference.SELECTION, Reference.SCREEN)) {
+            check(arrange(Action.MATCH_WIDTH, reference).equals(width));
+            check(arrange(Action.MATCH_HEIGHT, reference).equals(height));
+            HudLayout reversed = HudAlignment.apply(SPACE, HudLayout.DEFAULT, SELECTION.reversed(), false,
+                    Action.MATCH_WIDTH, reference, MIDDLE, 0);
+            check(reversed.rule(FIRST).equals(HudRule.DEFAULT));
+            close(SPACE.box(reversed, MIDDLE).width(), 20);
+            close(SPACE.box(reversed, LAST).width(), 20);
+        }
+        HudLayout locked = HudLayout.DEFAULT.toggleLock(FIRST).toggleLock(LAST);
+        HudLayout matched = HudAlignment.apply(SPACE, locked, List.of(MIDDLE, LAST), false,
+                Action.MATCH_HEIGHT, Reference.LOCKED, FIRST, 0);
+        close(SPACE.box(matched, MIDDLE).height(), 10);
+        check(matched.rule(FIRST).equals(locked.rule(FIRST)) && matched.rule(LAST).equals(locked.rule(LAST)));
         HudLayout linked = SPACE.link(HudLayout.DEFAULT, List.of(SMALL), LAST, Link.FULL);
         HudLayout constrained = linked.update(Map.of(SMALL, linked.rule(SMALL).scale(2)));
         rejected("range", () -> HudAlignment.apply(SPACE, constrained, SELECTION, false, Action.MATCH_WIDTH, Reference.FIRST, "", 0));
@@ -105,18 +119,43 @@ public final class HudAlignmentTests {
         check(SPACE.box(protectedLayout, MIDDLE).equals(SPACE.box(locked, MIDDLE)));
         close(SPACE.box(protectedLayout, FIRST).top(), 0);
         close(SPACE.box(protectedLayout, LAST).top(), 0);
+        HudLayout anchored = SPACE.position(chain, FIRST, HudRule.Anchor.TOP_LEFT);
+        rejected("selection", () -> HudAlignment.apply(SPACE, anchored, List.of(LAST, FIRST), false,
+                Action.MATCH_WIDTH, Reference.FIRST, "", 0));
+        for (String lock : List.of(MIDDLE, LAST)) {
+            HudLayout before = anchored.toggleLock(lock);
+            HudLayout after = HudAlignment.apply(SPACE, before, List.of(LAST, FIRST), false,
+                    Action.MATCH_WIDTH, Reference.FIRST, "", 0);
+            close(SPACE.box(after, FIRST).width(), 10);
+            check(!after.rule(lock).equals(before.rule(lock)));
+            check(SPACE.box(after, lock).equals(SPACE.box(before, lock)));
+            check(SPACE.box(after, LAST).equals(SPACE.box(before, LAST)));
+        }
         HudLayout full = SPACE.link(HudLayout.DEFAULT, List.of(LAST), FIRST, Link.FULL);
+        check(HudAlignment.firstReference(full, List.of(), false).isEmpty());
+        check(HudAlignment.firstReference(full, List.of(LAST, MIDDLE), false).equals(LAST));
+        check(HudAlignment.firstReference(full, List.of(LAST, FIRST, MIDDLE), false).equals(FIRST));
+        check(HudAlignment.firstReference(chain, SELECTION, false).equals(FIRST));
         HudLayout filtered = HudAlignment.apply(SPACE, full, List.of(LAST, MIDDLE), false, Action.RIGHT, Reference.SCREEN, "", 0);
         check(filtered.rule(FIRST).equals(full.rule(FIRST)) && filtered.rule(LAST).equals(full.rule(LAST)));
         close(SPACE.box(filtered, MIDDLE).right(), 240);
         HudLayout referenced = HudAlignment.apply(SPACE, full, List.of(LAST, MIDDLE), false, Action.RIGHT, Reference.FIRST, "", 0);
         close(SPACE.box(referenced, MIDDLE).right(), 160);
         check(referenced.rule(FIRST).equals(full.rule(FIRST)) && referenced.rule(LAST).equals(full.rule(LAST)));
+        HudLayout matched = HudAlignment.apply(SPACE, full, List.of(LAST, FIRST, MIDDLE), false,
+                Action.MATCH_WIDTH, Reference.SELECTION, "", 0);
+        check(SPACE.box(matched, LAST).equals(SPACE.box(full, LAST)) && matched.rule(FIRST).equals(full.rule(FIRST)));
+        close(SPACE.box(matched, MIDDLE).width(), SPACE.box(full, LAST).width());
+        HudSpace missing = new HudSpace(Map.of(FIRST, SPACE.bounds().get(FIRST), MIDDLE, SPACE.bounds().get(MIDDLE)), 240, 160);
+        rejected("bounds", () -> HudAlignment.apply(missing, full, List.of(LAST, FIRST, MIDDLE), false,
+                Action.MATCH_WIDTH, Reference.SCREEN, "", 0));
     }
 
     private static void groups() {
         HudLayout grouped = SPACE.link(HudLayout.DEFAULT, List.of(FIRST), MIDDLE, Link.GROUP);
         String group = grouped.root(FIRST);
+        check(HudAlignment.firstReference(grouped, SELECTION, false).equals(group));
+        check(HudAlignment.firstReference(grouped, List.of(FIRST, MIDDLE), true).equals(FIRST));
         HudLayout aligned = HudAlignment.apply(SPACE, grouped, SELECTION, false, Action.RIGHT, Reference.SELECTION, "", 0);
         close(SPACE.box(aligned, group).right(), 160);
         close(SPACE.box(aligned, FIRST).left(), 80);
@@ -135,6 +174,12 @@ public final class HudAlignmentTests {
         rejected("selection", () -> HudAlignment.apply(SPACE, original, List.of(FIRST, FIRST), false, Action.GAP_X, Reference.SCREEN, "", 0));
         rejected("locked", () -> HudAlignment.apply(SPACE, original.toggleLock(FIRST), List.of(FIRST), false, Action.TOP, Reference.SCREEN, "", 0));
         rejected("reference", () -> HudAlignment.apply(SPACE, original, SELECTION, false, Action.LEFT, Reference.LOCKED, LAST, 0));
+        for (Reference reference : List.of(Reference.SCREEN, Reference.SELECTION, Reference.FIRST)) {
+            rejected("bounds", () -> HudAlignment.apply(SPACE, original, List.of("alignment:missing", FIRST, LAST), false,
+                    Action.MATCH_HEIGHT, reference, FIRST, 0));
+            rejected("selection", () -> HudAlignment.apply(SPACE, original, List.of(FIRST), false,
+                    Action.MATCH_WIDTH, reference, FIRST, 0));
+        }
         rejected("bounds", () -> HudAlignment.apply(SPACE, original, List.of(MIDDLE, "alignment:missing"), false, Action.TOP, Reference.SCREEN, "", 0));
         for (double gap : new double[]{-1, Double.NaN, Double.POSITIVE_INFINITY, 1000}) {
             rejected("gap", () -> HudAlignment.apply(SPACE, original, SELECTION, false, Action.GAP_Y, Reference.SELECTION, "", gap));

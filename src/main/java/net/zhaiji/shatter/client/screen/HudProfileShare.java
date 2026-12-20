@@ -2,19 +2,24 @@ package net.zhaiji.shatter.client.screen;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.zhaiji.shatter.client.hud.HudLayout;
 import net.zhaiji.shatter.client.hud.HudLayoutJson;
 import net.zhaiji.shatter.client.hud.HudProfile;
 import net.zhaiji.shatter.client.hud.HudProfiles;
 import net.zhaiji.shatter.client.hud.HudProfiles.Mode;
 import net.zhaiji.shatter.client.hud.HudProfiles.Preview;
 
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TreeSet;
 
 import static net.zhaiji.shatter.client.screen.HudProfilesScreen.name;
 import static net.zhaiji.shatter.client.screen.HudProfilesScreen.scale;
@@ -24,9 +29,11 @@ final class HudProfileShare {
     private final HudProfilesScreen screen;
     private final HudProfile profile;
     private final Set<String> selected = new HashSet<>();
+    private String query = "";
     private boolean includeMultiplier;
     private Mode mode;
     private boolean removeMissing;
+    private Component warning;
 
     HudProfileShare(HudProfilesScreen screen, HudProfile profile) {
         this.screen = screen;
@@ -42,14 +49,18 @@ final class HudProfileShare {
         this.screen.open(() -> {
             this.screen.header(text("clean"), text("clean.hint", name(this.profile), missing.size()));
             HudProfileList list = this.screen.list(1);
-            missing.stream().sorted().forEach(id -> list.add(Component.literal(id)));
+            missing.stream().sorted().forEach(id -> list.add(element(id), Component.literal(id)));
             this.screen.button(0, 0, 2, CommonComponents.GUI_CANCEL, this.screen::onClose);
             this.screen.button(0, 1, 2, text("clean"), () -> this.screen.confirm(text("clean"),
                     text("clean.confirm", name(this.profile), missing.size()), () -> {
                         HudProfiles.clean(this.profile.id());
-                        this.screen.changed(this.profile.id());
+                        this.screen.home(this.profile.id());
                     }));
         });
+    }
+
+    private static Component element(String id) {
+        return HudPanel.name(id, "").copy().append(Component.literal(" · " + HudPanelList.mod(id)).withStyle(ChatFormatting.GRAY));
     }
 
     void export() {
@@ -59,39 +70,27 @@ final class HudProfileShare {
     }
 
     private void exportOptions(List<String> ids) {
-        this.screen.header(text("export.title", name(this.profile)), text("export.hint"));
-        HudProfileList list = this.screen.list(4);
-        for (String id : ids) {
-            list.add(this.choice(id));
-        }
-        if (ids.isEmpty()) {
-            list.add(text("export.empty"));
-        } else {
-            list.onToggle(index -> {
-                String id = ids.get(index);
-                if (!this.selected.remove(id)) {
-                    this.selected.add(id);
-                }
-                list.label(index, this.choice(id));
-            });
-        }
-        this.screen.button(3, 0, 2, text("export.all"), () -> {
-            this.selected.addAll(ids);
-            this.screen.refresh();
-        }).active = !ids.isEmpty();
-        this.screen.button(3, 1, 2, text("export.none"), () -> {
-            this.selected.clear();
-            this.screen.refresh();
-        }).active = !ids.isEmpty();
-        this.screen.cycle(2, text("export.scale", scale(this.profile.multiplier())), CycleButton.onOffBuilder(this.includeMultiplier),
-                value -> this.includeMultiplier = value).active = this.profile.multiplier() != null;
-        this.screen.button(1, 0, 2, text("export.file"), () -> this.write(ids, true)).active = HudProfiles.writable();
-        this.screen.button(1, 1, 2, text("export.clipboard"), () -> this.write(ids, false));
-        this.screen.button(0, 0, 1, CommonComponents.GUI_BACK, this.screen::onClose);
-    }
-
-    private Component choice(String id) {
-        return this.selected.contains(id) ? text("export.selected", id).withStyle(ChatFormatting.GREEN) : text("export.skip", id);
+        HudShareList list = this.screen.shareList(4);
+        var search = this.screen.input(3, text("export.search"), this.query, 256, query -> {
+            this.query = query;
+            list.filter(query);
+        });
+        search.setTooltip(Tooltip.create(HudPanel.text("search_hint")));
+        search.setTooltipDelay(Duration.ofMillis(650));
+        Button all = this.screen.button(2, 0, 2, text("export.all"), () -> list.selectMatches(true));
+        Button none = this.screen.button(2, 1, 2, text("export.none"), () -> list.selectMatches(false));
+        list.populate(this.profile.layout(), ids, this.selected, () -> {
+            this.screen.header(text("export.title", name(this.profile), this.selected.size(), ids.size()), text("export.hint"));
+            all.active = none.active = list.hasMatches();
+            all.setMessage(text(this.query.isBlank() ? "export.all" : "export.all_matches"));
+            none.setMessage(text(this.query.isBlank() ? "export.none" : "export.no_matches"));
+        });
+        list.filter(this.query);
+        Component scaleLabel = text(this.screen.scaleChanged(this.profile) ? "export.saved_scale" : "export.scale", scale(this.profile.multiplier()));
+        this.screen.cycle(1, scaleLabel, CycleButton.onOffBuilder(this.includeMultiplier), value -> this.includeMultiplier = value);
+        this.screen.button(0, 0, 3, CommonComponents.GUI_BACK, this.screen::onClose);
+        this.screen.button(0, 1, 3, text("export.file"), () -> this.write(ids, true)).active = HudProfiles.writable();
+        this.screen.button(0, 2, 3, text("export.clipboard"), () -> this.write(ids, false));
     }
 
     private void write(List<String> ids, boolean file) {
@@ -110,13 +109,13 @@ final class HudProfileShare {
             });
         } else {
             Minecraft.getInstance().keyboardHandler.setClipboard(json);
-            this.screen.home(this.profile.id());
             this.screen.notice(text("export.copied"));
         }
     }
 
     void importSource() {
         this.screen.open(() -> {
+            this.screen.form(3);
             this.screen.header(text("import"), text("import.hint"));
             this.screen.button(2, 0, 1, text("import.file"), () -> this.read(true));
             this.screen.button(1, 0, 1, text("import.clipboard"), () -> this.read(false));
@@ -138,41 +137,138 @@ final class HudProfileShare {
         this.screen.open(() -> this.preview(preview));
     }
 
+    private static Component modeLabel(Mode mode) {
+        return text("mode." + mode.name().toLowerCase(Locale.ROOT));
+    }
+
     private void preview(Preview preview) {
-        this.screen.header(text("import.title", preview.name()), text("import.counts", preview.valid().size(),
-                preview.missing().size(), preview.conflicts().size()));
         HudProfileList list = this.screen.list(3);
-        list.add(text("import.settings", CommonComponents.optionStatus(preview.layout().snapping()), scale(preview.multiplier())));
-        list.add(text("import.target", name(this.profile)));
-        preview.conflicts().stream().sorted().forEach(id -> list.add(text("import.conflict", id).withStyle(ChatFormatting.GOLD)));
-        preview.missing().stream().sorted().forEach(id -> list.add(text("import.missing", id).withStyle(ChatFormatting.YELLOW)));
-        preview.valid().stream().sorted().forEach(id -> list.add(text("import.valid", id)));
-        this.screen.cycle(2, text("import.mode"), CycleButton.<Mode>builder(mode -> text("mode." + mode.name().toLowerCase(Locale.ROOT)))
-                .withValues(Mode.values()).withInitialValue(this.mode), mode -> this.mode = mode);
-        this.screen.cycle(1, text("import.remove"), CycleButton.onOffBuilder(this.removeMissing),
-                value -> this.removeMissing = value).active = !preview.missing().isEmpty();
         this.screen.button(0, 0, 2, CommonComponents.GUI_CANCEL, this.screen::onClose);
-        this.screen.button(0, 1, 2, text("apply"), () -> {
-            if (this.mode == Mode.NEW) {
+        Button apply = this.screen.button(0, 1, 2, modeLabel(this.mode), () -> this.confirm(preview));
+        this.screen.cycle(2, text("import.mode"), CycleButton.<Mode>builder(HudProfileShare::modeLabel)
+                .withValues(Mode.values()).withInitialValue(this.mode), mode -> {
+            this.mode = mode;
+            this.updatePreview(preview, list, apply);
+        });
+        this.screen.cycle(1, text("import.remove"), CycleButton.onOffBuilder(this.removeMissing), remove -> {
+            this.removeMissing = remove;
+            this.updatePreview(preview, list, apply);
+        }).active = !preview.missing().isEmpty();
+        this.updatePreview(preview, list, apply);
+    }
+
+    private void updatePreview(Preview preview, HudProfileList list, Button apply) {
+        list.clearRows();
+        apply.setMessage(modeLabel(this.mode));
+        HudLayout retained;
+        try {
+            retained = preview.retained(this.removeMissing);
+        } catch (IllegalArgumentException exception) {
+            this.screen.header(text("import.title", preview.name()), text("import.cannot_remove"));
+            apply.active = false;
+            return;
+        }
+        boolean full = this.mode == Mode.NEW && HudProfiles.all().size() >= HudProfiles.MAX_PROFILES;
+        apply.active = !full;
+        Set<String> incoming = HudLayoutJson.ids(retained);
+        Set<String> explicit = HudLayoutJson.explicitIds(retained);
+        Set<String> target = this.mode == Mode.NEW ? Set.of() : HudLayoutJson.explicitIds(this.profile.layout());
+        Set<String> cleared = new HashSet<>();
+        Set<String> indirect = Set.of();
+        if (this.mode == Mode.MERGE) {
+            try {
+                HudLayout merged = HudLayoutJson.merge(this.profile.layout(), retained);
+                indirect = this.indirectChanges(merged, target, explicit);
+            } catch (IllegalArgumentException exception) {
+                this.screen.header(text("import.title", preview.name()), text("invalid"));
+                apply.active = false;
+                return;
+            }
+        } else if (this.mode == Mode.REPLACE) {
+            cleared.addAll(target);
+            cleared.removeAll(explicit);
+        }
+        int missing = this.removeMissing ? 0 : preview.missing().size();
+        var counts = text("import.counts", incoming.size() - missing, missing);
+        Component settings = this.settings(preview);
+        if (this.mode != Mode.NEW) {
+            long overwritten = explicit.stream().filter(target::contains).count();
+            counts.append(text("import.overwrites", overwritten));
+            if (this.mode == Mode.REPLACE) {
+                counts.append(text("import.clears", cleared.size()));
+                this.warning = text("replace", name(this.profile), overwritten, cleared.size(), settings);
+            } else {
+                if (!indirect.isEmpty()) {
+                    counts.append(text("import.affected", indirect.size()));
+                }
+                this.warning = text("merge", name(this.profile), overwritten, indirect.size(), settings);
+            }
+            list.add(text("import.target", name(this.profile)));
+        }
+        this.screen.header(text("import.title", preview.name()), full ? text("import.full", HudProfiles.MAX_PROFILES) : counts);
+        if (full) {
+            list.add(counts);
+        }
+        list.add(settings);
+        Set<String> rows = new TreeSet<>(incoming);
+        rows.addAll(cleared);
+        rows.addAll(indirect);
+        for (String id : rows) {
+            Component label = element(id);
+            if (incoming.contains(id) && preview.missing().contains(id)) {
+                label = text("import.missing", label).withStyle(ChatFormatting.YELLOW);
+            }
+            if (cleared.contains(id)) {
+                label = text("import.clear", label).withStyle(ChatFormatting.GOLD);
+            } else if (indirect.contains(id)) {
+                label = text("import.indirect", label).withStyle(ChatFormatting.GOLD);
+            } else if (!explicit.contains(id)) {
+                label = text("import.reference", label);
+            } else if (target.contains(id)) {
+                label = text("import.conflict", label).withStyle(ChatFormatting.GOLD);
+            } else {
+                label = text("import.valid", label);
+            }
+            list.add(label, Component.literal(id));
+        }
+    }
+
+    private Set<String> indirectChanges(HudLayout merged, Set<String> target, Set<String> explicit) {
+        HudLayout before = this.profile.layout();
+        Set<String> after = HudLayoutJson.explicitIds(merged);
+        Set<String> changes = new HashSet<>(target);
+        changes.addAll(after);
+        changes.removeAll(explicit);
+        changes.removeIf(id -> target.contains(id) == after.contains(id)
+                && before.rule(id).equals(merged.rule(id))
+                && before.detached(id) == merged.detached(id)
+                && before.explicitlyHidden(id) == merged.explicitlyHidden(id));
+        return changes;
+    }
+
+    private Component settings(Preview preview) {
+        Component multiplier = preview.multiplier() != null ? scale(preview.multiplier())
+                : this.mode == Mode.NEW ? scale(HudProfile.DEFAULT_MULTIPLIER) : text("import.keep_scale");
+        return this.mode == Mode.MERGE ? text("import.merge_settings", multiplier)
+                : text("import.settings", CommonComponents.optionStatus(preview.layout().snapping()), multiplier);
+    }
+
+    private void confirm(Preview preview) {
+        if (this.mode == Mode.NEW) {
+            this.apply(preview);
+            return;
+        }
+        this.screen.confirm(modeLabel(this.mode), this.warning, () -> {
+            if (preview.multiplier() == null) {
                 this.apply(preview);
             } else {
-                Component warning = this.mode == Mode.MERGE ? text("merge", name(this.profile), conflicts(preview, this.removeMissing))
-                        : text("replace", name(this.profile));
-                this.screen.confirm(text("apply"), warning, () -> this.apply(preview));
+                this.screen.guard(this.profile.id(), () -> this.apply(preview));
             }
         });
     }
 
-    private static long conflicts(Preview preview, boolean removeMissing) {
-        if (!removeMissing || preview.missing().isEmpty()) {
-            return preview.conflicts().size();
-        }
-        Set<String> retained = HudLayoutJson.explicitIds(preview.retained(true));
-        return preview.conflicts().stream().filter(retained::contains).count();
-    }
-
     private void apply(Preview preview) {
         HudProfile result = HudProfiles.apply(preview, this.profile.id(), this.mode, this.removeMissing);
-        this.screen.changed(result.id());
+        this.screen.changed(result.id(), this.mode != Mode.NEW && preview.multiplier() != null);
     }
 }

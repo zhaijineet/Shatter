@@ -25,7 +25,7 @@ public final class ScaleDraft {
     private final EditHistory history = new EditHistory();
     private Snapshot dragStart;
 
-    private record Snapshot(String target, Map<String, ScaleValue> values, Map<String, Double> remembered, int guiSize, int hudSize) {}
+    private record Snapshot(String target, Map<String, ScaleValue> values, Map<String, Double> remembered) {}
 
     ScaleDraft(ScreenIdentity screen, RuleSet rules, double guiMultiplier, double hudMultiplier, int guiSize, int hudSize) {
         this.screen = screen;
@@ -133,16 +133,23 @@ public final class ScaleDraft {
         if (size < 0 || hud != (screen == ScreenIdentity.HUD) || size == size(hud)) {
             return;
         }
-        beforeEdit(null);
         if (hud) {
+            history.record(null, hudSize, () -> hudSize, previous -> hudSize = previous);
             hudSize = size;
         } else {
+            history.record(null, guiSize, () -> guiSize, previous -> guiSize = previous);
             guiSize = size;
         }
     }
 
+    public void syncHudSize(int size) {
+        if (screen == ScreenIdentity.HUD && size >= 0) {
+            hudSize = size;
+        }
+    }
+
     private Snapshot snapshot(String target) {
-        return new Snapshot(target, Map.copyOf(values), Map.copyOf(remembered), guiSize, hudSize);
+        return new Snapshot(target, Map.copyOf(values), Map.copyOf(remembered));
     }
 
     private void restore(Snapshot snapshot) {
@@ -150,8 +157,6 @@ public final class ScaleDraft {
         values.putAll(snapshot.values());
         remembered.clear();
         remembered.putAll(snapshot.remembered());
-        guiSize = snapshot.guiSize();
-        hudSize = snapshot.hudSize();
     }
 
     private void beforeEdit(String target) {
@@ -196,7 +201,11 @@ public final class ScaleDraft {
         return guiSize != originalGuiSize;
     }
 
-    boolean hudSizeChanged() {
+    public boolean changed(String key) {
+        return !Objects.equals(original.get(key), values.get(key));
+    }
+
+    public boolean hudSizeChanged() {
         return hudSize != originalHudSize;
     }
 

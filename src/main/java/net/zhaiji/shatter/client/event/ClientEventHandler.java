@@ -71,6 +71,9 @@ public class ClientEventHandler {
         event.register(KeyMappings.HUD_LOCK);
         event.register(KeyMappings.HUD_HIDE);
         event.register(KeyMappings.HUD_BYPASS_SNAP);
+        event.register(KeyMappings.PROFILE_PREVIOUS);
+        event.register(KeyMappings.PROFILE_NEXT);
+        KeyMappings.PROFILE_SLOTS.forEach(event::register);
     }
 
     public static void handlerInputEvent$Key(InputEvent.Key event) {
@@ -90,7 +93,7 @@ public class ClientEventHandler {
 
     private static boolean toggleWithShortcut(InputConstants.Key key, int modifiers) {
         if (!KeyMappings.matches(KeyMappings.OPEN_SCALE_SCREEN, key, modifiers)) {
-            return false;
+            return switchProfile(key, modifiers);
         }
         Screen screen = Minecraft.getInstance().screen;
         if (screen instanceof HudProfilesScreen) {
@@ -104,6 +107,44 @@ public class ClientEventHandler {
             return false;
         }
         return ScaleAdjustmentScreen.open(screen);
+    }
+
+    private static boolean switchProfile(InputConstants.Key key, int modifiers) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.screen != null || minecraft.getOverlay() != null || minecraft.player == null || minecraft.level == null
+                || !minecraft.isWindowActive() || !HudProfiles.writable() || !ShatterClientConfig.SPEC.isLoaded()) {
+            return false;
+        }
+        String target;
+        if (KeyMappings.matches(KeyMappings.PROFILE_PREVIOUS, key, modifiers)) {
+            target = HudProfiles.adjacentId(-1);
+        } else if (KeyMappings.matches(KeyMappings.PROFILE_NEXT, key, modifiers)) {
+            target = HudProfiles.adjacentId(1);
+        } else {
+            int slot = 0;
+            while (slot < KeyMappings.PROFILE_SLOTS.size() && !KeyMappings.matches(KeyMappings.PROFILE_SLOTS.get(slot), key, modifiers)) {
+                slot++;
+            }
+            if (slot == KeyMappings.PROFILE_SLOTS.size()) {
+                return false;
+            }
+            target = HudProfiles.slotId(slot);
+            if (target == null) {
+                minecraft.player.displayClientMessage(Component.translatable("shatter.scale.empty_slot", slot), true);
+                return true;
+            }
+        }
+        if (!HudProfiles.wouldChangeSelection(target)) {
+            return true;
+        }
+        try {
+            HudProfiles.use(target);
+            Component name = HudProfilesScreen.name(HudProfiles.current());
+            minecraft.player.displayClientMessage(Component.translatable("shatter.scale.hud_profile", name), true);
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            minecraft.player.displayClientMessage(Component.translatable("shatter.scale.switch_failed"), true);
+        }
+        return true;
     }
 
     public static void handlerScreenEvent$Opening(ScreenEvent.Opening event) {

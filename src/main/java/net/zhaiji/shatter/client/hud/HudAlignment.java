@@ -47,12 +47,41 @@ public final class HudAlignment {
         }
         HudAlignment alignment = new HudAlignment(space, layout, action);
         alignment.collect(selection, editingGroup);
-        if (reference == Reference.FIRST) {
+        if ((action == Action.MATCH_WIDTH || action == Action.MATCH_HEIGHT) && reference != Reference.LOCKED) {
+            reference = Reference.FIRST;
             String first = selection.getFirst();
-            String root = editingGroup ? first : layout.adjustmentRoot(first, selection);
-            referenceId = alignment.boxes.containsKey(root) ? root : first;
+            if (editingGroup && !layout.members(space.editingGroup()).contains(first)) {
+                throw error("reference");
+            }
+            // 锁定的位置跟随项会补偿上级变化，只排除仍会牵动首项的上级。
+            for (HudRule rule = layout.effective(first); !rule.parent().isEmpty(); rule = layout.effective(rule.parent())) {
+                if (rule.link() == Link.FOLLOW && rule.locked()) {
+                    break;
+                }
+                alignment.boxes.remove(rule.parent());
+            }
+            referenceId = first;
+        } else if (reference == Reference.FIRST) {
+            referenceId = firstReference(layout, selection, editingGroup);
         }
         return alignment.arrange(reference, referenceId, gap);
+    }
+
+    public static String firstReference(HudLayout layout, List<String> selection, boolean editingGroup) {
+        if (selection.isEmpty()) {
+            return "";
+        }
+        String first = selection.getFirst();
+        if (editingGroup) {
+            return first;
+        }
+        String root = layout.adjustmentRoot(first, selection);
+        for (String id : selection) {
+            if (layout.rule(id).link() != Link.FULL && layout.root(id).equals(root)) {
+                return root;
+            }
+        }
+        return first;
     }
 
     private void collect(List<String> selection, boolean editingGroup) {

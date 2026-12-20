@@ -16,6 +16,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudLayout;
+import net.zhaiji.shatter.client.hud.HudProfile;
 import net.zhaiji.shatter.client.hud.HudProfiles;
 import net.zhaiji.shatter.client.hud.HudRuntime;
 import net.zhaiji.shatter.client.key.HudModifiers;
@@ -30,7 +31,9 @@ import net.zhaiji.shatter.config.ShatterClientConfig;
 
 import javax.annotation.Nullable;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static net.zhaiji.shatter.client.screen.ScaleLabels.text;
 
@@ -39,7 +42,11 @@ public final class ScaleAdjustmentScreen extends Screen {
     private static final ResourceLocation HOTBAR = ResourceLocation.withDefaultNamespace("hud/hotbar");
     @Nullable
     private final Screen parent;
-    private final ScaleDraft draft;
+    private ScaleDraft draft;
+    private final Map<String, ScaleDraft> profileDrafts = new LinkedHashMap<>();
+    private String profileId;
+    private Button profileButton;
+    private boolean previousPressed;
     private final HudModifiers modifiers = new HudModifiers();
     private String target;
     private boolean choosingTarget;
@@ -63,6 +70,10 @@ public final class ScaleAdjustmentScreen extends Screen {
         super(text("title"));
         this.parent = parent;
         this.draft = ScaleRules.draft(parent, guiSize);
+        if (parent == null) {
+            this.profileId = HudProfiles.current().id();
+            this.profileDrafts.put(this.profileId, this.draft);
+        }
         this.target = this.draft.targets().getFirst();
         this.preview = ScalePreview.of(parent, this.draft, this.draft.match());
     }
@@ -88,6 +99,7 @@ public final class ScaleAdjustmentScreen extends Screen {
         this.modifiers.clear();
         this.input = null;
         this.previewKey = null;
+        this.previousPressed = false;
         this.previewDirty = true;
         this.actionKey = NO_KEY;
         this.active = this.minecraft.isWindowActive();
@@ -120,7 +132,17 @@ public final class ScaleAdjustmentScreen extends Screen {
         boolean hud = this.parent == null;
         this.heading = text("adjust", hud ? text("hud") : Component.literal("GUI"));
         int top = Math.clamp(this.height / 6 - 2, 36, 48);
-        if (this.draft.targets().size() > 1) {
+        if (hud) {
+            Component profile = text("hud_profile", HudProfilesScreen.name(HudProfiles.current()));
+            this.profileButton = this.addRenderableWidget(new ReleaseButton(Button.builder(profile, button -> this.cycleProfile(1))
+                    .bounds(left, top, width, 20)));
+            this.profileButton.active = HudProfiles.writable() && HudProfiles.all().size() > 1;
+            if (this.profileButton.active) {
+                this.profileButton.setTooltip(Tooltip.create(text(HudProfiles.hasEnabledRules() ? "cycle_pin_hint" : "cycle_hint")));
+            }
+            top += 25;
+        }
+        if (!hud && this.draft.targets().size() > 1) {
             this.addRenderableWidget(new ReleaseButton(Button.builder(text("choose"), button -> {
                 this.choosingTarget = true;
                 this.rebuildWidgets();
@@ -133,7 +155,7 @@ public final class ScaleAdjustmentScreen extends Screen {
         this.slider.label(hud ? text("percent") : ScaleLabels.name(this.draft, this.target));
         this.mode = null;
         int actions = top + 50;
-        if (!ScaleLabels.global(this.target)) {
+        if (!hud && !ScaleLabels.global(this.target)) {
             this.mode = this.addRenderableWidget(CycleButton.<Mode>builder(value -> ScaleLabels.mode(this.draft, this.target, value))
                     .withValues(() -> this.draft.canFollowGlobal(this.target), List.of(Mode.FOLLOW, Mode.INDEPENDENT),
                             List.of(Mode.FOLLOW, Mode.GLOBAL, Mode.INDEPENDENT))
@@ -154,18 +176,34 @@ public final class ScaleAdjustmentScreen extends Screen {
             this.hold.setTooltipDelay(Duration.ofMillis(450));
         }
         if (hud) {
+            this.addRenderableWidget(new ReleaseButton(Button.builder(HudProfilesScreen.text("title"), button -> {
+                this.cancelInteraction();
+                this.minecraft.setScreen(new HudProfilesScreen(this));
+            }).bounds(left, actions + 25, half, 20)));
             this.addRenderableWidget(new ReleaseButton(Button.builder(Component.translatable("shatter.layout.open"), button -> {
                 this.updatePreview();
                 this.editor = new HudEditor(HudRuntime.current(), this::leaveLayout);
                 this.editingLayout = true;
                 this.rebuildWidgets();
-            }).bounds(left, actions + 25, width, 20)));
+            }).bounds(left + width - half, actions + 25, half, 20)));
         }
         this.addRenderableWidget(new ReleaseButton(Button.builder(CommonComponents.GUI_CANCEL, button -> this.onClose())
                 .bounds(left, footer, half, 20)));
         this.addRenderableWidget(new ReleaseButton(Button.builder(CommonComponents.GUI_DONE, button -> this.apply())
                 .bounds(left + width - half, footer, half, 20)));
         this.updateSelection();
+    }
+
+    private void cycleProfile(int direction) {
+        try {
+            HudProfiles.use(HudProfiles.adjacentId(direction));
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            this.warning = text("switch_failed");
+            return;
+        }
+        this.loadProfileDraft();
+        this.rebuildWidgets();
+        this.setFocused(this.profileButton);
     }
 
     private void addSizeButton(boolean hud, int top, int left, int width) {
@@ -243,6 +281,10 @@ public final class ScaleAdjustmentScreen extends Screen {
         if (this.mode != null) {
             this.mode.setValue(this.draft.mode(this.target));
         }
+        if (this.parent == null) {
+            this.warning = null;
+            return;
+        }
         String active = this.draft.match();
         int priority = this.draft.targets().indexOf(active);
         boolean usesGlobal = this.target.equals("gui") && this.draft.mode(active) == Mode.GLOBAL;
@@ -272,33 +314,102 @@ public final class ScaleAdjustmentScreen extends Screen {
     }
 
     boolean scaleChanged() {
-        return draft.changed();
+        return this.draft.changed() || this.profileDrafts.values().stream().anyMatch(value -> value.changed("hud"));
+    }
+
+    double profileMultiplier(HudProfile profile) {
+        ScaleDraft cached = this.profileDrafts.get(profile.id());
+        return cached == null ? profile.multiplier() : cached.value("hud");
+    }
+
+    boolean scaleChanged(String id) {
+        ScaleDraft profile = this.profileDrafts.get(id);
+        return profile != null && profile.changed("hud");
+    }
+
+    Component scaleScope(String id) {
+        return text("profile_scale", HudProfilesScreen.name(HudProfiles.all().stream()
+                .filter(profile -> profile.id().equals(id)).findFirst().orElseThrow()));
+    }
+
+    boolean saveScaleDraft(String id) {
+        if (!this.scaleChanged(id)) {
+            return true;
+        }
+        if (!HudProfiles.saveMultipliers(Map.of(id, this.profileDrafts.get(id).value("hud")))) {
+            return false;
+        }
+        this.profilesModified(id);
+        return true;
+    }
+
+    private boolean saveHudDrafts(@Nullable HudLayout layout) {
+        if (!HudProfiles.current().id().equals(this.profileId)) {
+            return false;
+        }
+        Map<String, Double> changes = new LinkedHashMap<>();
+        this.profileDrafts.forEach((id, profile) -> {
+            if (profile.changed("hud")) {
+                changes.put(id, profile.value("hud"));
+            }
+        });
+        int previousSize = ScaleRules.hudSize();
+        if (this.draft.hudSizeChanged() && !ScaleRules.setHudSize(this.draft.size(true))) {
+            return false;
+        }
+        if (!HudProfiles.saveMultipliers(changes, layout)) {
+            if (this.draft.hudSizeChanged() && !ScaleRules.setHudSize(previousSize)) {
+                this.warning = text("size_rollback_failed");
+            }
+            return false;
+        }
+        return true;
+    }
+
+    void profilesModified(String id) {
+        this.profileDrafts.remove(id);
+        if (id.equals(this.profileId)) {
+            this.loadProfileDraft();
+        }
+    }
+
+    private void loadProfileDraft() {
+        int size = this.draft.size(true);
+        this.profileId = HudProfiles.current().id();
+        this.draft = this.profileDrafts.computeIfAbsent(this.profileId, id -> ScaleRules.draft(null, this.minecraft.options.guiScale().get()));
+        this.draft.syncHudSize(size);
+        this.preview = ScalePreview.of(null, this.draft, this.draft.match());
+    }
+
+    void profilesApplied() {
+        this.loadProfileDraft();
+        this.minecraft.setScreen(this);
     }
 
     void leaveForTools(boolean save, int captureSeconds) {
-        if (minecraft.screen != this || parent != null || !editingLayout) {
+        startCapture(save, save, captureSeconds);
+    }
+
+    void captureWithLayoutOnly(int seconds) {
+        startCapture(true, false, seconds);
+    }
+
+    private void startCapture(boolean saveLayout, boolean saveScale, int seconds) {
+        if (minecraft.screen != this || parent != null || !editingLayout || seconds < 0) {
             return;
         }
-        if (save && (!editor.currentProfile() || !ScaleRules.save(draft, editor.changed() ? editor.layout() : null))) {
-            editor.showMessage("save_failed");
+        HudLayout layout = saveLayout && editor.changed() ? editor.layout() : null;
+        boolean saved = editor.currentProfile() && (saveScale ? this.saveHudDrafts(layout)
+                : layout == null || ScaleRules.saveLayout(layout));
+        if (!saved) {
+            editor.notify(layout == null ? text("save_failed") : HudPanel.text("save_failed"));
             return;
         }
         cancelInteraction();
-        if (captureSeconds >= 0) {
-            minecraft.setScreen(null);
-            if (minecraft.screen == null && minecraft.level != null) {
-                HudCapture.start(captureSeconds);
-            }
-        } else {
-            minecraft.setScreen(new HudProfilesScreen(layoutScreen(), () -> minecraft.setScreen(layoutScreen())));
+        minecraft.setScreen(null);
+        if (minecraft.screen == null && minecraft.level != null) {
+            HudCapture.start(seconds);
         }
-    }
-
-    private ScaleAdjustmentScreen layoutScreen() {
-        var screen = new ScaleAdjustmentScreen(null, minecraft.options.guiScale().get());
-        screen.editor = new HudEditor(HudProfiles.current().layout(), screen::leaveLayout);
-        screen.editingLayout = true;
-        return screen;
     }
 
     private void leaveLayout() {
@@ -318,6 +429,7 @@ public final class ScaleAdjustmentScreen extends Screen {
 
     public void cancelInteraction() {
         this.actionKey = NO_KEY;
+        this.previousPressed = false;
         this.modifiers.clear();
         if (this.editingLayout) {
             this.editor.cancelInteraction();
@@ -372,7 +484,7 @@ public final class ScaleAdjustmentScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
         AbstractWidget.renderScrollingString(graphics, this.font, this.heading, 8, 0, this.width - 8, this.choosingTarget ? 24 : 32, 0xFFFFFF);
         if (!this.choosingTarget && this.warning != null) {
-            int top = this.hold.getBottom() + 4;
+            int top = this.hold.getBottom() + (this.parent == null ? 27 : 4);
             AbstractWidget.renderScrollingString(graphics, this.font, this.warning, 8, top, this.width - 8, top + 17, 0xFFFFA0);
         }
     }
@@ -433,6 +545,12 @@ public final class ScaleAdjustmentScreen extends Screen {
             }
             this.finishInput(true);
         }
+        if (this.profileButton != null && this.profileButton.active && this.profileButton.isMouseOver(mouseX, mouseY)
+                && button == InputConstants.MOUSE_BUTTON_RIGHT) {
+            this.previousPressed = true;
+            this.setFocused(this.profileButton);
+            return true;
+        }
         if (!this.choosingTarget && this.slider.isMouseOver(mouseX, mouseY)) {
             if (button == InputConstants.MOUSE_BUTTON_RIGHT) {
                 this.slider.visible = false;
@@ -464,6 +582,13 @@ public final class ScaleAdjustmentScreen extends Screen {
             return this.editor.mouseReleased(mouseX, mouseY, button);
         }
         if (this.releasePreview(InputConstants.Type.MOUSE.getOrCreate(button))) {
+            return true;
+        }
+        if (button == InputConstants.MOUSE_BUTTON_RIGHT && this.previousPressed) {
+            this.previousPressed = false;
+            if (this.getFocused() == this.profileButton && this.profileButton.isMouseOver(mouseX, mouseY)) {
+                this.cycleProfile(-1);
+            }
             return true;
         }
         if (button != InputConstants.MOUSE_BUTTON_LEFT || !this.isDragging()) {
@@ -568,9 +693,9 @@ public final class ScaleAdjustmentScreen extends Screen {
         if (this.minecraft.screen != this) {
             return;
         }
-        if (this.draft.changed() && ShatterClientConfig.SPEC.isLoaded()) {
-            if (!ScaleRules.save(this.draft)) {
-                this.heading = HudPanel.text("save_failed");
+        if (this.scaleChanged()) {
+            if (this.parent == null ? !this.saveHudDrafts(null) : !ScaleRules.save(this.draft)) {
+                this.heading = text("save_failed");
                 return;
             }
             if (this.draft.guiSizeChanged()) {

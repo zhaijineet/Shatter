@@ -12,10 +12,10 @@ public final class HudConditions {
 
     public enum Type { SURVIVAL, CREATIVE, ADVENTURE, SPECTATOR, RIDING, WATER, DIMENSION }
 
-    public record Rule(String profileId, Type type, String dimension, int priority, boolean enabled) {
+    public record Rule(String profileId, Type type, String dimension, boolean enabled) {
         public Rule {
             HudProfile.checkId(profileId);
-            if (type == null || priority < -999 || priority > 999 || dimension == null || dimension.length() > 256
+            if (type == null || dimension == null || dimension.length() > 256
                     || (type == Type.DIMENSION ? !DIMENSION_ID.matcher(dimension).matches() : !dimension.isEmpty())) {
                 throw new IllegalArgumentException("Invalid HUD condition");
             }
@@ -26,10 +26,9 @@ public final class HudConditions {
         if (mode == null) {
             return fallback;
         }
-        Rule best = null;
         for (int index = 0; index < rules.size(); index++) {
             Rule rule = rules.get(index);
-            if (!rule.enabled || best != null && best.priority >= rule.priority) {
+            if (!rule.enabled) {
                 continue;
             }
             boolean matches = switch (rule.type) {
@@ -39,10 +38,10 @@ public final class HudConditions {
                 default -> rule.type == mode;
             };
             if (matches) {
-                best = rule;
+                return rule.profileId;
             }
         }
-        return best == null ? fallback : best.profileId;
+        return fallback;
     }
 
     boolean ready(String current, String target, int debounce) {

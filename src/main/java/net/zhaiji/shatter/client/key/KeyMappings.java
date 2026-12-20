@@ -17,6 +17,9 @@ import net.neoforged.neoforge.client.settings.KeyModifier;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.List;
+import java.util.stream.IntStream;
+
 public class KeyMappings {
     public static final KeyMapping OPEN_SCALE_SCREEN = new KeyMapping("key.shatter.open_scale_screen",
             KeyConflictContext.UNIVERSAL, InputConstants.Type.KEYSYM, InputConstants.KEY_F8, "key.categories.shatter");
@@ -32,6 +35,15 @@ public class KeyMappings {
     public static final KeyMapping HUD_HIDE = new EditorMapping("hud_hide", EditorContext.HUD, InputConstants.KEY_H);
     public static final KeyMapping HUD_LOCK = new EditorMapping("hud_lock", EditorContext.HUD, InputConstants.KEY_LALT);
     public static final KeyMapping HUD_BYPASS_SNAP = new EditorMapping("hud_bypass_snap", EditorContext.HUD, InputConstants.KEY_LCONTROL);
+    public static final KeyMapping PROFILE_PREVIOUS = profileKey("previous");
+    public static final KeyMapping PROFILE_NEXT = profileKey("next");
+    public static final List<KeyMapping> PROFILE_SLOTS = IntStream.range(0, 10)
+            .mapToObj(slot -> profileKey("slot_" + slot)).toList();
+
+    private static KeyMapping profileKey(String action) {
+        return new KeyMapping("key.shatter.profile_" + action, KeyConflictContext.IN_GAME,
+                InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.getValue(), "key.categories.shatter.profiles");
+    }
 
     private enum EditorContext implements IKeyConflictContext {
         ALL, HUD;
@@ -102,7 +114,8 @@ public class KeyMappings {
         if (modifier != KeyModifier.NONE) {
             return active(modifier, modifiers);
         }
-        if (mapping.getKeyConflictContext() == EditorContext.ALL && mapping != COARSE_STEP) {
+        if (mapping.getKeyConflictContext() == EditorContext.ALL && mapping != COARSE_STEP
+                || mapping.getKeyConflictContext() == KeyConflictContext.IN_GAME) {
             for (KeyModifier candidate : KeyModifier.MODIFIER_VALUES) {
                 if (!candidate.matches(key) && active(candidate, modifiers)) {
                     return false;

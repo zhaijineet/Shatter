@@ -28,6 +28,7 @@ public final class RuleTests {
         history();
         followGlobal();
         globalSessions();
+        profileScopes();
         multipleGuiTargets();
         chatFallback();
         mergeAndCancel();
@@ -353,6 +354,42 @@ public final class RuleTests {
         expect("hud", chatDraft.match());
         expect(false, chatDraft.canFollowGlobal(child));
         expect(0.75, chatDraft.value(child));
+    }
+
+    private static void profileScopes() {
+        RuleSet rules = new RuleSet(List.of("hud=2"));
+        ScaleDraft first = new ScaleDraft(ScreenIdentity.HUD, rules, 1.1, 1.25, 2, 3);
+        ScaleDraft second = new ScaleDraft(ScreenIdentity.HUD, rules, 1.1, 1.0, 2, 3);
+        expect(false, first.canFollowGlobal("hud"));
+        first.follow("hud");
+        first.setMode("hud", Mode.GLOBAL);
+        expect(Mode.INDEPENDENT, first.mode("hud"));
+        expect(1.25, first.value("hud"));
+        expect(false, first.changed());
+        first.set("hud", 1.5);
+        expect(Map.of("hud", new ScaleValue(1.5)), first.changes());
+        expect(1.0, second.value("hud"));
+        second.setSize(true, 0);
+        first.syncHudSize(second.size(true));
+        ScalePreview preview = ScalePreview.of(null, first, first.match());
+        expect("hud", first.undo().orElseThrow());
+        expect(1.5, preview.hudMultiplier());
+        expect(0, preview.hudSize());
+        expect(1.25, ScalePreview.of(null, first, first.match()).hudMultiplier());
+        expect(false, first.changed("hud"));
+        expect(true, first.hudSizeChanged());
+        expect(0, first.size(true));
+        first.syncHudSize(4);
+        expect("hud", first.redo().orElseThrow());
+        expect(1.5, first.value("hud"));
+        expect(4, first.size(true));
+        first.setSize(true, 2);
+        first.undo();
+        expect(4, first.size(true));
+        expect(1.5, first.value("hud"));
+        first.syncHudSize(3);
+        first.undo();
+        expect(false, first.changed());
     }
 
     private static void globalSessions() {

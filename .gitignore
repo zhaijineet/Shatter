@@ -1,7 +1,7 @@
 .gradle
 .narrafork/
 .worktrees/
-CLAUDE.md
+AGENTS.md
 /run-*/
 /libs/
 build/

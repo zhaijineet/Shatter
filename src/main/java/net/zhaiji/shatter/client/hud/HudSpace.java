@@ -212,9 +212,63 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
         return protectLocked(layout, layout.update(Map.of(root, positioned)));
     }
 
+    public enum RestoreStatus { READY, UNCHANGED, LOCKED, GROUPED, UNAVAILABLE, CYCLE, SCALE, UNMEASURED }
+
+    private record Restoration(RestoreStatus status, HudLayout layout) {}
+
+    public RestoreStatus restoreStatus(HudLayout layout, String id) {
+        return restoration(layout, id).status();
+    }
+
+    /**
+     * 仅恢复指定元素的注册关系，跳过不能恢复的项，并让调用者一次记录整批历史。
+     */
+    public HudLayout restoreBindings(HudLayout layout, Collection<String> ids) {
+        // 先从旧目标移走下游，避免上游恢复时连带改变下游需要保留的独立倍率。
+        HudLayout restored = layout;
+        for (String id : layout.downstreamFirst(ids)) {
+            restored = restoration(restored, id).layout();
+        }
+        return restored;
+    }
+
+    private Restoration restoration(HudLayout layout, String id) {
+        HudRule binding = layout.registeredBinding(id);
+        if (binding.link() == Link.NONE || binding.equals(layout.rule(id))) {
+            return new Restoration(RestoreStatus.UNCHANGED, layout);
+        }
+        if (!layout.available(id) || !layout.available(binding.parent())) {
+            return new Restoration(RestoreStatus.UNAVAILABLE, layout);
+        }
+        if (layout.rule(id).link() == Link.GROUP) {
+            return new Restoration(RestoreStatus.GROUPED, layout);
+        }
+        if (layout.bindingLocked(id, binding.parent())) {
+            return new Restoration(RestoreStatus.LOCKED, layout);
+        }
+        HudLayout restored;
+        try {
+            restored = layout.restoreBinding(id);
+        } catch (IllegalArgumentException cycle) {
+            return new Restoration(RestoreStatus.CYCLE, layout);
+        }
+        if (restored == layout) {
+            return new Restoration(RestoreStatus.SCALE, layout);
+        }
+        for (String locked : layout.lockedFollowers()) {
+            String parent = layout.rule(locked).parent();
+            if (layout.follows(parent, id) && (source(layout, parent) == null
+                    || !measured(layout, parent) || !measured(restored, parent))) {
+                return new Restoration(RestoreStatus.UNMEASURED, layout);
+            }
+        }
+        HudLayout protectedLayout = protectLocked(layout, restored);
+        return new Restoration(protectedLayout == layout ? RestoreStatus.LOCKED : RestoreStatus.READY, protectedLayout);
+    }
+
     public boolean canDetach(HudLayout layout, String id) {
         Link link = layout.rule(id).link();
-        return (link == Link.FULL || link == Link.FOLLOW) && !layout.locked(id)
+        return (link == Link.FULL || link == Link.FOLLOW) && !layout.relationLocked(id)
                 && independent(layout, id, Anchor.NATIVE) != null;
     }
 
@@ -236,7 +290,7 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
     }
 
     public HudLayout anchor(HudLayout layout, String id, Anchor anchor) {
-        if (layout.locked(id) || layout.rule(id).link() == Link.GROUP) {
+        if (layout.relationLocked(id) || layout.rule(id).link() == Link.GROUP) {
             return layout;
         }
         HudRule independent = independent(layout, id, anchor);
@@ -279,7 +333,7 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
         Map<String, HudRule> changes = new LinkedHashMap<>();
         for (String id : selection) {
             HudRule previous = layout.rule(id);
-            if (id.equals(parent) || layout.locked(id) || previous.link() == link && previous.parent().equals(parent)) {
+            if (id.equals(parent) || layout.relationLocked(id) || previous.link() == link && previous.parent().equals(parent)) {
                 continue;
             }
             HudBox before = box(layout, id);

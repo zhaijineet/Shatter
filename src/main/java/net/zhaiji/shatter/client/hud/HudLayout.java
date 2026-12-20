@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 public final class HudLayout {
     public static final HudLayout DEFAULT = new HudLayout(Map.of(), true, Map.of(), Set.of(), Map.of(), Set.of());
@@ -148,6 +149,21 @@ public final class HudLayout {
         return bindings().followers(parent);
     }
 
+    /**
+     * 仅供关系列表查询，已解除或改绑的默认跟随者不参与实际依赖计算。
+     */
+    public List<String> relatedFollowers(String parent) {
+        List<String> registered = HudRule.defaults().followers(parent);
+        List<String> current = followers(parent);
+        if (registered.isEmpty() || registered.equals(current)) {
+            return current;
+        }
+        if (current.isEmpty()) {
+            return registered;
+        }
+        return Stream.concat(registered.stream(), current.stream()).distinct().sorted().toList();
+    }
+
     public double clampScale(String id, double requested) {
         if (!Double.isFinite(requested)) {
             return rule(id).scale();
@@ -178,25 +194,54 @@ public final class HudLayout {
         return Math.clamp(requested, 0.25 / unit, 4.0 / unit);
     }
 
-    public HudLayout restoreBinding(String id) {
+    HudRule registeredBinding(String id) {
         HudRule initial = HudRule.initial(id);
-        if (initial.link() == Link.NONE || rule(id).link() == Link.GROUP || locked(id)
-                || !available(initial.parent()) || locked(initial.parent())) {
-            return this;
-        }
-        HudLayout restored = update(Map.of(id, initial));
-        return restored.acceptsScale(id, restored.parentScale(id) * initial.scale()) ? restored : this;
+        // 位置跟随只接管位置；从完全跟随切回时保留实际倍率，而非相对上级的倍率。
+        return initial.link() == Link.FOLLOW ? initial.scale(parentScale(id) * effective(id).scale()) : initial;
     }
 
-    private boolean acceptsScale(String id, double scale) {
+    public boolean relationLocked(String id) {
+        HudRule current = effective(id);
+        return locked(id) || current.link() == Link.FOLLOW && locked(current.parent());
+    }
+
+    boolean bindingLocked(String id, String parent) {
+        return relationLocked(id) || locked(parent);
+    }
+
+    public HudLayout restoreBinding(String id) {
+        HudRule binding = registeredBinding(id);
+        if (binding.link() == Link.NONE || rule(id).link() == Link.GROUP || !available(id)
+                || !available(binding.parent()) || bindingLocked(id, binding.parent())) {
+            return this;
+        }
+        HudLayout restored = update(Map.of(id, binding));
+        // 暂停的关系仍会写入预设；实际绘制和完整依赖链的倍率都必须有效。
+        double savedScale = binding.scale();
+        HudRule current = binding;
+        while (current.sharesAdjustment()) {
+            current = restored.rule(current.parent());
+            savedScale *= current.scale();
+        }
+        return restored.acceptsScale(id, restored.parentScale(id) * binding.scale(), savedScale) ? restored : this;
+    }
+
+    List<String> downstreamFirst(Collection<String> ids) {
+        return ids.stream().distinct().sorted(Comparator.<String>comparingInt(bindings()::depth).reversed()).toList();
+    }
+
+    private boolean acceptsScale(String id, double scale, double savedScale) {
         // 不能只在绘制时截断倍率，否则下次微调会迫使整个上级跳到边界值。
-        if (scale < 0.25 - 1.0E-12 || scale > 4.0 + 1.0E-12) {
+        if (Math.min(scale, savedScale) < 0.25 - 1.0E-12 || Math.max(scale, savedScale) > 4.0 + 1.0E-12) {
             return false;
         }
         for (String follower : followers(id)) {
-            HudRule rule = effective(follower);
-            if (rule.link() == Link.FULL && !acceptsScale(follower, scale * rule.scale())) {
-                return false;
+            HudRule rule = rule(follower);
+            if (rule.link() == Link.FULL) {
+                double actual = effective(follower).link() == Link.FULL ? scale * rule.scale() : 1;
+                if (!acceptsScale(follower, actual, savedScale * rule.scale())) {
+                    return false;
+                }
             }
         }
         return true;

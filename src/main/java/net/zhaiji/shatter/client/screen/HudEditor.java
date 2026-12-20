@@ -147,7 +147,17 @@ final class HudEditor {
                 boxes.add(box.transform(projection));
             }
         }
-        HudCanvas.addHandles(boxes, space.resizeBounds(layout(), movable()), projection.scale());
+        if (panel.aligning()) {
+            String reference = panel.alignmentElement();
+            if (!reference.isEmpty() && !selected(reference)) {
+                HudBox box = space.box(layout(), reference);
+                if (box != null) {
+                    boxes.add(box.transform(projection));
+                }
+            }
+        } else if (!panel.modal()) {
+            HudCanvas.addHandles(boxes, space.resizeBounds(layout(), movable()), projection.scale());
+        }
         return boxes;
     }
 
@@ -451,7 +461,8 @@ final class HudEditor {
         if (editingGroup()) {
             return List.of();
         }
-        return selection.stream().filter(this::editable).filter(id -> !locked(id) && layout().rule(id).link() != Link.GROUP).toList();
+        return selection.stream().filter(this::editable)
+                .filter(id -> layout().rule(id).link() != Link.GROUP && !layout().relationLocked(id)).toList();
     }
 
     boolean measured(String id) {
@@ -519,7 +530,7 @@ final class HudEditor {
         if (selection.size() != 1) {
             return List.of();
         }
-        return layout().followers(primary()).stream().filter(this::available).toList();
+        return layout().relatedFollowers(primary());
     }
 
     void selectParent() {
@@ -537,56 +548,29 @@ final class HudEditor {
     }
 
     boolean selectFollower(String id) {
-        if (!followers().contains(id)) {
+        if (!followers().contains(id) || !available(id)) {
             return false;
         }
-        groupId = "";
-        select(id, false);
+        HudRule rule = layout().rule(id);
+        groupId = rule.link() == Link.GROUP && !locked(rule.parent()) ? rule.parent() : "";
+        select(target(id), false);
         return true;
     }
 
-    boolean canRestoreBinding() {
-        if (selection.size() != 1 || editingGroup() || locked(primary())) {
-            return false;
-        }
-        HudRule initial = HudRule.initial(primary());
-        return (initial.link() == Link.FOLLOW || initial.link() == Link.FULL) && !layout().rule(primary()).equals(initial)
-                && available(initial.parent()) && !locked(initial.parent()) && !layout().follows(initial.parent(), primary());
-    }
-
-    void restoreBinding() {
-        if (canRestoreBinding()) {
-            try {
-                HudLayout restored = layout().restoreBinding(primary());
-                if (restored == layout()) {
-                    showMessage("binding_scale_limit");
-                    return;
-                }
-                change(restored);
-                selectionChanged();
-            } catch (IllegalArgumentException cycle) {
-                showMessage("cycle");
-            }
+    void restoreBindings(List<String> ids) {
+        HudLayout restored = space().restoreBindings(layout(), ids);
+        if (!restored.equals(layout())) {
+            arrange(restored);
+        } else if (!ids.isEmpty()) {
+            notify(HudRelation.reason(space().restoreStatus(layout(), ids.getFirst())));
         }
     }
 
-    void detachSelf() {
-        detach(linkSources());
-    }
-
-    List<String> detachableFollowers() {
-        return locked(primary()) ? List.of() : followers().stream().filter(id -> !locked(id)).toList();
-    }
-
-    void detachFollowers() {
-        detach(detachableFollowers());
-    }
-
-    private void detach(List<String> sources) {
+    void detach(List<String> sources) {
         HudSpace space = space();
         HudLayout next = layout();
         for (String id : sources) {
-            if (!following(id)) {
+            if (!following(id) || next.relationLocked(id)) {
                 continue;
             }
             if (!space.canDetach(next, id)) {
@@ -683,14 +667,14 @@ final class HudEditor {
         if (previewKey != null) {
             return;
         }
-        if (!panel.modal()) {
+        if (panel.movable()) {
             canvas.render(graphics, mouseX, mouseY, panel);
         }
         if (panelVisible()) {
             panel.render(graphics, mouseX, mouseY, partialTick);
         }
-        if (message != null && Util.getMillis() < messageUntil) {
-            graphics.drawCenteredString(Minecraft.getInstance().font, message, graphics.guiWidth() / 2, graphics.guiHeight() / 2, 0xFFFF80);
+        if (message != null && Util.getMillis() < messageUntil && panelVisible()) {
+            panel.renderMessage(graphics, message);
         }
     }
 

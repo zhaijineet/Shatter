@@ -37,8 +37,7 @@ import static net.zhaiji.shatter.client.screen.HudPanel.text;
 
 final class HudPanelList extends AbstractWidget {
     enum View { MOD, RELATION, CAPTURE }
-    private enum Target { ROW, EXPAND, EYE, UNLOCK }
-    private static final int TOP = 56;
+    private enum Target { ROW, EXPAND, EYE, LOCK, DETACH, RESTORE }
     private static final int ROW_HEIGHT = 18;
     private static final int SCROLLBAR_WIDTH = 6;
     private static final int EYE_WIDTH = 18;
@@ -47,6 +46,7 @@ final class HudPanelList extends AbstractWidget {
     private static final int EYE_SPRITE_HEIGHT = 9;
     private static final ResourceLocation EYE = ResourceLocation.fromNamespaceAndPath(Shatter.MOD_ID, "eye");
     private static final ResourceLocation EYE_OFF = ResourceLocation.fromNamespaceAndPath(Shatter.MOD_ID, "eye_off");
+    private static final ResourceLocation LOCK_OFF = ResourceLocation.fromNamespaceAndPath(Shatter.MOD_ID, "lock_off");
     private static final ResourceLocation BACKGROUND = ResourceLocation.withDefaultNamespace("textures/gui/inworld_menu_list_background.png");
     private static final ResourceLocation SCROLLER = ResourceLocation.withDefaultNamespace("widget/scroller");
     private static final ResourceLocation TRACK = ResourceLocation.withDefaultNamespace("widget/scroller_background");
@@ -56,6 +56,11 @@ final class HudPanelList extends AbstractWidget {
     private View view = View.MOD;
     private final Set<String> checked = new LinkedHashSet<>();
     private final Map<String, Boolean> visibilityChanges = new LinkedHashMap<>();
+    private final Map<String, Boolean> lockChanges = new LinkedHashMap<>();
+    private String lastClick = "";
+    private long clickTime;
+    private double clickX;
+    private double clickY;
     private final Map<String, String> nameChanges = new LinkedHashMap<>();
     private final List<Row> rows = new ArrayList<>();
     private List<String> ids = List.of();
@@ -76,9 +81,28 @@ final class HudPanelList extends AbstractWidget {
     private Target hoveredTarget;
     private long tooltipTime;
 
-    HudPanelList(HudEditor editor) {
-        super(0, TOP, 0, 0, text("elements"));
+    private final HudPanel panel;
+    private final Map<String, HudRelation> relations = new LinkedHashMap<>();
+
+    HudPanelList(HudEditor editor, HudPanel panel) {
+        super(0, 0, 0, 0, text("elements"));
         this.editor = editor;
+        this.panel = panel;
+    }
+
+    List<HudRelation> scope() {
+        if (!this.checked.isEmpty()) {
+            return this.relations.values().stream().filter(relation -> this.checked.contains(relation.id())).toList();
+        }
+        return this.rows.stream().map(row -> this.relations.get(row.id)).toList();
+    }
+
+    Component scopeLabel() {
+        return text(!this.checked.isEmpty() ? "scope.selected" : this.search.empty() ? "scope.all" : "scope.results");
+    }
+
+    boolean hasRestores() {
+        return this.relations.values().stream().anyMatch(HudRelation::changedDefault);
     }
 
     View view() {
@@ -86,10 +110,12 @@ final class HudPanelList extends AbstractWidget {
     }
 
     void view(View view) {
+        if (this.view == view) {
+            return;
+        }
         this.view = view;
         this.first = 0;
         this.cursor = 0;
-        this.refresh();
     }
 
     private Set<String> collapsed() {
@@ -105,9 +131,6 @@ final class HudPanelList extends AbstractWidget {
         this.first = 0;
         this.cursor = 0;
         this.discard();
-        if (this.selectingElements()) {
-            this.checked.addAll(this.editor.selection());
-        }
     }
 
     private boolean selectingElements() {
@@ -117,23 +140,35 @@ final class HudPanelList extends AbstractWidget {
     void discard() {
         this.checked.clear();
         this.visibilityChanges.clear();
+        this.lockChanges.clear();
         this.nameChanges.clear();
+        this.lastClick = "";
     }
 
     void discardChangedGroups(HudLayout previous, HudLayout current) {
         // 组合编号会复用，不能等到下一帧或确认时才判断组合是否仍然存在。
         Predicate<String> changed = id -> HudLayout.isGroup(id) && !previous.members(id).equals(current.members(id));
-        HudTree.restoreSelection(this.checked, previous, current, this.editor.editingGroup(), this.editor::editable);
+        if (this.selectingElements()) {
+            HudTree.restoreSelection(this.checked, previous, current, this.editor.editingGroup(), this.editor::editable);
+        }
         this.visibilityChanges.keySet().removeIf(changed);
+        this.lockChanges.keySet().removeIf(id -> changed.test(id) || !current.root(id).equals(id));
         this.nameChanges.keySet().removeIf(changed);
         this.folds.values().forEach(folded -> folded.removeIf(changed));
     }
 
-    void init(int left, int width, int footer) {
+    void init(int left, int top, int width, int footer) {
         this.footer = footer;
-        this.capacity = Math.max(1, (footer - TOP) / ROW_HEIGHT);
-        this.setRectangle(width, this.capacity * ROW_HEIGHT, left, TOP);
+        this.capacity = Math.max(1, (footer - top) / ROW_HEIGHT);
+        this.setRectangle(width, this.capacity * ROW_HEIGHT, left, top);
         this.refresh();
+    }
+
+    boolean hasChanges() {
+        HudLayout layout = this.editor.layout();
+        return this.visibilityChanges.entrySet().stream().anyMatch(entry -> layout.explicitlyHidden(entry.getKey()) != entry.getValue())
+                || this.lockChanges.entrySet().stream().anyMatch(entry -> layout.locked(entry.getKey()) != entry.getValue())
+                || this.nameChanges.entrySet().stream().anyMatch(entry -> !entry.getValue().equals(layout.groupName(entry.getKey())));
     }
 
     int count() {
@@ -153,8 +188,37 @@ final class HudPanelList extends AbstractWidget {
                 layout = layout.renameGroup(entry.getKey(), entry.getValue());
             }
         }
+        for (var entry : this.lockChanges.entrySet()) {
+            String id = entry.getKey();
+            if (this.canLock(id) && layout.locked(id) != entry.getValue()) {
+                layout = layout.toggleLock(id);
+            }
+        }
         this.editor.change(layout);
-        this.editor.setSelection(List.copyOf(this.checked));
+        if (!this.checked.isEmpty() || !this.lockChanges.isEmpty()) {
+            this.editor.setSelection(this.checked.isEmpty() ? this.editor.selection() : List.copyOf(this.checked));
+        }
+    }
+
+    private boolean canLock(String id) {
+        return !this.editor.editingGroup() && this.editor.editable(id) && this.editor.layout().rule(id).link() != Link.FULL
+                && this.editor.editable(this.editor.layout().root(id));
+    }
+
+    private boolean locked(String id) {
+        return this.lockChanges.getOrDefault(this.editor.layout().root(id), this.editor.locked(id));
+    }
+
+    private void toggleLock(String id) {
+        if (this.canLock(id)) {
+            String root = this.editor.layout().root(id);
+            boolean locked = !this.locked(root);
+            if (locked == this.editor.locked(root)) {
+                this.lockChanges.remove(root);
+            } else {
+                this.lockChanges.put(root, locked);
+            }
+        }
     }
 
     String groupName(String id) {
@@ -168,7 +232,8 @@ final class HudPanelList extends AbstractWidget {
     }
 
     String renameTarget(double mouseX, double mouseY) {
-        return this.renameTarget(this.at(mouseX, mouseY));
+        Row row = this.at(mouseX, mouseY);
+        return this.target(row, mouseX) == Target.ROW ? this.renameTarget(row) : null;
     }
 
     String renameTarget() {
@@ -262,7 +327,15 @@ final class HudPanelList extends AbstractWidget {
     private void refresh() {
         this.cancelInteraction();
         this.ids = this.available();
-        this.checked.removeIf(id -> !this.editor.editable(id));
+        this.relations.clear();
+        if (this.followers) {
+            for (String id : this.ids) {
+                this.relations.put(id, HudRelation.inspect(this.editor, id, true));
+            }
+            this.checked.retainAll(this.relations.keySet());
+        } else {
+            this.checked.removeIf(id -> !this.editor.editable(id));
+        }
         this.rows.clear();
         if (this.view == View.RELATION) {
             this.addRelations();
@@ -275,6 +348,9 @@ final class HudPanelList extends AbstractWidget {
         if (this.cursor >= this.rows.size() || !this.selectable(this.rows.get(this.cursor))) {
             this.cursor = this.first;
             this.seek(1, this.first);
+        }
+        if (this.followers) {
+            this.panel.updateFollowerButtons();
         }
     }
 
@@ -303,22 +379,23 @@ final class HudPanelList extends AbstractWidget {
     private void addElements() {
         Map<String, List<Row>> mods = new LinkedHashMap<>();
         for (String id : this.ids) {
-            Component name = HudPanel.name(id, this.groupName(id));
+            Component name = this.followers ? HudRelation.label(this.editor.layout(), this.editor.primary(), id)
+                    : HudPanel.name(id, this.groupName(id));
             boolean matches = this.matches(id, name);
-            if (!this.selectingElements()) {
+            if (!this.selectingElements() || this.view == View.CAPTURE) {
                 if (matches) {
-                    Component label = this.followers ? HudPanel.follower(name, this.editor.layout().rule(id)) : name;
-                    this.rows.add(new Row(id, label, false));
+                    this.rows.add(new Row(id, name, false));
                 }
             } else if (HudLayout.isGroup(id)) {
                 this.addGroup(id, name, matches);
             } else if (matches) {
-                mods.computeIfAbsent(namespace(id), key -> new ArrayList<>()).add(new Row(id, name, false));
+                mods.computeIfAbsent(namespace(id), key -> new ArrayList<>()).add(new Row(id, name, false, 1, false));
             }
         }
         mods.forEach((namespace, members) -> {
             boolean collapsed = this.search.empty() && this.collapsed().contains(namespace);
-            this.rows.add(new Row(namespace, Component.literal(mod(namespace) + " (" + members.size() + ")"), true));
+            Component label = Component.literal(mod(namespace)).append(Component.literal(" (" + members.size() + ")").withStyle(ChatFormatting.GRAY));
+            this.rows.add(new Row(namespace, label, true));
             if (!collapsed) {
                 this.rows.addAll(members);
             }
@@ -350,7 +427,7 @@ final class HudPanelList extends AbstractWidget {
             Component label = HudPanel.name(member, "");
             if (this.matches(member, label)) {
                 Component context = matches ? label : name.copy().append(" › ").append(label);
-                this.rows.add(new Row(member, context, false, 1, false));
+                this.rows.add(new Row(member, context, false, matches ? 1 : 0, false));
             }
         }
     }
@@ -361,16 +438,24 @@ final class HudPanelList extends AbstractWidget {
         }
         HudLayout layout = this.editor.layout();
         boolean hidden = this.hidden(id);
-        boolean modified = HudLayout.isGroup(id) || hidden || !layout.rule(id).equals(HudRule.initial(id));
+        HudRule rule = layout.rule(id);
+        if (this.lockChanges.containsKey(id)) {
+            rule = rule.locked(this.lockChanges.get(id));
+        }
+        boolean modified = HudLayout.isGroup(id) || hidden || !rule.equals(HudRule.initial(id));
         if (!hidden) {
             hidden = this.hiddenByParent(id);
         }
-        return this.search.matches(id, name.getString(), mod(id), layout.locked(id), hidden,
-                HudLayout.isGroup(id), modified, this.selectingElements() ? this.checked.contains(this.editor.target(id)) : this.editor.selected(id));
+        return this.search.matches(id, name.getString(), mod(id), this.locked(id), hidden,
+                HudLayout.isGroup(id), modified, this.targetMode == Link.NONE ? this.checked.contains(this.selectionId(id)) : this.editor.selected(id));
+    }
+
+    private String selectionId(String id) {
+        return this.followers ? id : this.editor.target(id);
     }
 
     private boolean selectable(Row row) {
-        return row.group ? this.search.empty() : this.followers ? this.editor.available(row.id) : this.editor.editable(row.id);
+        return row.group ? this.search.empty() : this.followers || this.editor.editable(row.id);
     }
 
     private boolean seek(int step, int index) {
@@ -403,10 +488,10 @@ final class HudPanelList extends AbstractWidget {
     }
 
     private Row at(double mouseX, double mouseY) {
-        if (mouseX < this.getX() || mouseX >= this.getRight() - SCROLLBAR_WIDTH || mouseY < TOP || mouseY >= this.getBottom()) {
+        if (mouseX < this.getX() || mouseX >= this.getRight() - SCROLLBAR_WIDTH || mouseY < this.getY() || mouseY >= this.getBottom()) {
             return null;
         }
-        int index = this.first + ((int) mouseY - TOP) / ROW_HEIGHT;
+        int index = this.first + ((int) mouseY - this.getY()) / ROW_HEIGHT;
         return index < this.rows.size() ? this.rows.get(index) : null;
     }
 
@@ -415,10 +500,7 @@ final class HudPanelList extends AbstractWidget {
     }
 
     private int indent(Row row) {
-        if (this.view == View.RELATION) {
-            return Math.min(row.depth * ListArrow.COLUMN_WIDTH, this.width / 3);
-        }
-        return row.depth * 18;
+        return Math.min(row.depth * ListArrow.COLUMN_WIDTH, this.width / 3);
     }
 
     private boolean expand(boolean expanded) {
@@ -443,6 +525,14 @@ final class HudPanelList extends AbstractWidget {
     }
 
     private Target target(Row row, double mouseX) {
+        int right = this.getRight() - SCROLLBAR_WIDTH;
+        if (row != null && this.followers && mouseX >= right - 2 * EYE_WIDTH) {
+            HudRelation relation = this.relations.get(row.id);
+            if (mouseX >= right - EYE_WIDTH) {
+                return relation.changedDefault() ? Target.RESTORE : Target.ROW;
+            }
+            return relation.hasLink() ? Target.DETACH : Target.ROW;
+        }
         if (row == null || row.group || !this.selectingElements() || !this.editor.editable(row.id)) {
             return Target.ROW;
         }
@@ -454,9 +544,8 @@ final class HudPanelList extends AbstractWidget {
         if (mouseX >= eye) {
             return Target.EYE;
         }
-        if (mouseX >= eye - 15 && KeyMappings.HUD_LOCK.isUnbound() && this.editor.locked(row.id)
-                && this.editor.layout().rule(row.id).link() != Link.FULL) {
-            return Target.UNLOCK;
+        if (mouseX >= eye - EYE_WIDTH && (this.canLock(row.id) || this.locked(row.id))) {
+            return Target.LOCK;
         }
         return Target.ROW;
     }
@@ -467,8 +556,9 @@ final class HudPanelList extends AbstractWidget {
             this.refresh();
         }
         int screenWidth = graphics.guiWidth();
-        Screen.renderMenuBackgroundTexture(graphics, BACKGROUND, 0, TOP - 4, 0, this.first * ROW_HEIGHT, screenWidth, this.footer - TOP + 4);
-        Screen.renderMenuBackgroundTexture(graphics, Screen.INWORLD_HEADER_SEPARATOR, 0, TOP - 6, 0, 0, screenWidth, 2);
+        Screen.renderMenuBackgroundTexture(graphics, BACKGROUND, 0, this.getY() - 4, 0, this.first * ROW_HEIGHT, screenWidth, this.footer - this.getY() + 4);
+        graphics.fill(0, this.getY() - 4, screenWidth, this.footer, 0x90000000);
+        Screen.renderMenuBackgroundTexture(graphics, Screen.INWORLD_HEADER_SEPARATOR, 0, this.getY() - 6, 0, 0, screenWidth, 2);
         Screen.renderMenuBackgroundTexture(graphics, Screen.INWORLD_FOOTER_SEPARATOR, 0, this.footer, 0, 0, screenWidth, 2);
         int left = this.getX();
         int right = this.getRight();
@@ -480,20 +570,21 @@ final class HudPanelList extends AbstractWidget {
             this.tooltipTime = Util.getMillis() + 450;
         }
         if (this.rows.isEmpty()) {
-            String empty = this.view == View.CAPTURE && this.search.empty() ? "capture_empty" : "empty";
-            graphics.drawCenteredString(this.minecraft.font, text(empty), left + this.width / 2, TOP + 8, 0xAAAAAA);
+            String empty = this.view == View.CAPTURE && this.search.empty() && HudCapture.ids().isEmpty() ? "capture_empty" : "empty";
+            graphics.drawCenteredString(this.minecraft.font, text(empty), left + this.width / 2, this.getY() + 8, 0xAAAAAA);
         }
         for (int index = this.first; index < Math.min(this.rows.size(), this.first + this.capacity); index++) {
             Row row = this.rows.get(index);
-            int top = TOP + (index - this.first) * ROW_HEIGHT;
-            boolean selected = !row.group && this.checked.contains(this.editor.target(row.id));
-            boolean editable = !row.group && this.selectable(row);
-            boolean locked = editable && this.editor.locked(row.id);
+            int top = this.getY() + (index - this.first) * ROW_HEIGHT;
+            boolean selected = !row.group && this.checked.contains(this.selectionId(row.id));
+            boolean editable = !row.group && (this.followers ? this.editor.available(row.id) : this.selectable(row));
+            boolean locked = editable && this.locked(row.id);
             if (selected) {
-                graphics.fill(left, top, right - SCROLLBAR_WIDTH, top + ROW_HEIGHT - 1, row == hovered ? 0x66FFFFFF : 0x50FFFFFF);
+                graphics.fill(left, top, right - SCROLLBAR_WIDTH, top + ROW_HEIGHT - 1, row == hovered ? 0xEE414141 : 0xEE333333);
                 graphics.fill(left, top, left + 2, top + ROW_HEIGHT - 1, 0xFFFFFFFF);
             } else if (row == hovered || row.group) {
-                graphics.fill(left, top, right - SCROLLBAR_WIDTH, top + ROW_HEIGHT - 1, row == hovered ? 0x30FFFFFF : 0x24FFFFFF);
+                int background = row.group ? (row == hovered && this.expandable(row) ? 0x38FFFFFF : 0x24FFFFFF) : 0xCC292929;
+                graphics.fill(left, top, right - SCROLLBAR_WIDTH, top + ROW_HEIGHT - 1, background);
             }
             if (this.isFocused() && this.cursor == index) {
                 graphics.renderOutline(left, top, this.width - SCROLLBAR_WIDTH, ROW_HEIGHT - 1, 0xFFFFFFFF);
@@ -502,29 +593,51 @@ final class HudPanelList extends AbstractWidget {
             if (this.expandable(row)) {
                 ListArrow.draw(graphics, start, top, ROW_HEIGHT, !this.collapsed().contains(row.id));
             }
-            if (this.expandable(row) || this.view == View.RELATION) {
+            if (this.search.empty() && this.selectingElements() && this.view != View.CAPTURE) {
                 start += ListArrow.COLUMN_WIDTH;
             }
             int end = right - SCROLLBAR_WIDTH - 3;
+            boolean hidden = !row.group && (this.hidden(row.id) || this.hiddenByParent(row.id));
             if (editable && this.selectingElements()) {
                 end -= EYE_WIDTH;
-                drawEye(graphics, end + 3, top, this.hidden(row.id) || this.hiddenByParent(row.id), row == hovered && target == Target.EYE);
+                drawEye(graphics, end + 3, top, hidden, row == hovered && target == Target.EYE);
             }
-            int color = row.group ? 0xDDDDDD : !editable ? 0x888888 : this.editor.visible(row.id) ? 0xFFFFFF : 0xBBBBBB;
-            if (locked) {
-                end -= 12;
-                HudCanvas.drawLock(graphics, end + 3, top + 2);
+            int color = 0xFFFFFF;
+            if (!row.group) {
+                if (!editable) {
+                    color = 0x666666;
+                } else if (hidden || !this.editor.visible(row.id)) {
+                    color = 0x888888;
+                }
+            }
+            if (this.followers) {
+                HudRelation relation = this.relations.get(row.id);
+                end -= 2 * EYE_WIDTH;
+                if (relation.hasLink()) {
+                    drawAction(graphics, end + 3, top, false, relation.canDetach(), row == hovered && target == Target.DETACH);
+                }
+                if (relation.changedDefault()) {
+                    drawAction(graphics, end + EYE_WIDTH + 3, top, true, relation.canRestore(), row == hovered && target == Target.RESTORE);
+                }
+            }
+            if (editable && this.selectingElements() && this.canLock(row.id)) {
+                end -= EYE_WIDTH;
+                drawLock(graphics, end + 3, top, locked, row == hovered && target == Target.LOCK);
+            } else if (locked) {
+                end -= EYE_WIDTH;
+                HudCanvas.drawLock(graphics, end + 7, top + 4);
             } else if (!row.group && !editable) {
                 Component marker = text("read_only");
                 end -= this.minecraft.font.width(marker) + 3;
                 graphics.drawString(this.minecraft.font, marker, end + 3, top + 4, 0xAAAAAA);
             }
-            AbstractWidget.renderScrollingString(graphics, this.minecraft.font, this.label(row), start, start, top, end, top + ROW_HEIGHT, color);
+            Component label = this.label(row);
+            AbstractWidget.renderScrollingString(graphics, this.minecraft.font, label, start, start, top, end, top + ROW_HEIGHT, color);
         }
         if (this.maximum() > 0) {
             int thumb = this.thumbHeight();
-            int top = TOP + (this.height - thumb) * this.first / this.maximum();
-            graphics.blitSprite(TRACK, right - SCROLLBAR_WIDTH, TOP, SCROLLBAR_WIDTH, this.height);
+            int top = this.getY() + (this.height - thumb) * this.first / this.maximum();
+            graphics.blitSprite(TRACK, right - SCROLLBAR_WIDTH, this.getY(), SCROLLBAR_WIDTH, this.height);
             graphics.blitSprite(SCROLLER, right - SCROLLBAR_WIDTH, top, SCROLLBAR_WIDTH, thumb);
         }
         if (hovered != null && !hovered.group && this.minecraft.screen != null && Util.getMillis() >= this.tooltipTime) {
@@ -533,12 +646,29 @@ final class HudPanelList extends AbstractWidget {
                 this.minecraft.screen.setTooltipForNextRenderPass(message);
                 return;
             }
+            if (target == Target.RESTORE || target == Target.DETACH) {
+                this.minecraft.screen.setTooltipForNextRenderPass(this.relations.get(hovered.id).hint(target == Target.RESTORE));
+                return;
+            }
+            if (target == Target.LOCK && this.canLock(hovered.id)) {
+                String root = this.editor.layout().root(hovered.id);
+                this.minecraft.screen.setTooltipForNextRenderPass(text(this.locked(root) ? "unlock" : "lock", HudPanel.name(root, this.groupName(root))));
+                return;
+            }
             List<Component> details = new ArrayList<>();
             HudLayout layout = this.editor.layout();
             HudRule rule = layout.rule(hovered.id);
             String root = layout.root(hovered.id);
             if (this.followers) {
-                details.add(text("followers_hint"));
+                HudRelation relation = this.relations.get(hovered.id);
+                if (relation.changedDefault() && !relation.canRestore()) {
+                    details.add(relation.hint(true));
+                } else if (!relation.canDetach() && rule.parent().equals(this.editor.primary())) {
+                    details.add(relation.hint(false));
+                }
+                if (this.editor.available(hovered.id)) {
+                    details.add(text("followers_hint"));
+                }
             } else if (this.editor.following(hovered.id)) {
                 String status = this.editor.available(rule.parent()) ? "follow_status" : "follow_missing";
                 details.add(text(status, HudPanel.mode(rule.link()), HudPanel.name(rule.parent(), this.groupName(rule.parent()))));
@@ -554,8 +684,8 @@ final class HudPanelList extends AbstractWidget {
                         details.add(text("inherited_lock", HudPanel.name(root, this.groupName(root))));
                     }
                 } else if (!KeyMappings.HUD_LOCK.isUnbound()) {
-                    details.add(text(this.editor.locked(hovered.id) ? "unlock_hint" : "lock_hint", KeyMappings.HUD_LOCK.getTranslatedKeyMessage()));
-                } else if (this.editor.locked(hovered.id)) {
+                    details.add(text(this.locked(hovered.id) ? "unlock_hint" : "lock_hint", KeyMappings.HUD_LOCK.getTranslatedKeyMessage()));
+                } else if (this.locked(hovered.id)) {
                     details.add(text("unlock_fallback"));
                 }
             }
@@ -565,6 +695,34 @@ final class HudPanelList extends AbstractWidget {
             if (!details.isEmpty()) {
                 this.minecraft.screen.setTooltipForNextRenderPass(CommonComponents.joinLines(details));
             }
+        }
+    }
+
+    private static void drawAction(GuiGraphics graphics, int left, int top, boolean restore, boolean enabled, boolean hovered) {
+        int color = enabled ? 0xFFFFFFFF : 0xFF777777;
+        if (hovered && enabled) {
+            graphics.renderOutline(left + 1, top + 1, 15, 15, color);
+        }
+        if (restore) {
+            graphics.fill(left + 5, top + 5, left + 12, top + 7, color);
+            graphics.fill(left + 11, top + 6, left + 13, top + 12, color);
+            graphics.fill(left + 6, top + 11, left + 12, top + 13, color);
+            graphics.fill(left + 4, top + 5, left + 6, top + 7, color);
+            graphics.fill(left + 5, top + 4, left + 7, top + 8, color);
+            graphics.fill(left + 6, top + 3, left + 8, top + 9, color);
+        } else {
+            graphics.fill(left + 4, top + 8, left + 13, top + 10, color);
+        }
+    }
+
+    private static void drawLock(GuiGraphics graphics, int left, int top, boolean locked, boolean hovered) {
+        if (hovered) {
+            graphics.renderOutline(left + 1, top + 1, 15, 15, 0xFFFFFFFF);
+        }
+        if (locked) {
+            HudCanvas.drawLock(graphics, left + 4, top + 4);
+        } else {
+            graphics.blitSprite(LOCK_OFF, left + 4, top + 4, 9, 10);
         }
     }
 
@@ -588,8 +746,11 @@ final class HudPanelList extends AbstractWidget {
             row = this.rows.get(this.cursor);
         }
         Component label = this.label(row);
-        if (!row.group && this.editor.locked(row.id)) {
+        if (!row.group && this.locked(row.id)) {
             label = text("locked", label);
+        }
+        if (!row.group && this.checked.contains(this.selectionId(row.id))) {
+            label = text("selection_checked", label);
         }
         narration.add(NarratedElementType.TITLE, label);
         if (this.followers) {
@@ -601,7 +762,7 @@ final class HudPanelList extends AbstractWidget {
 
     void press(double mouseX, double mouseY) {
         this.scrolling = this.maximum() > 0 && mouseX >= this.getRight() - SCROLLBAR_WIDTH && mouseX < this.getRight()
-                && mouseY >= TOP && mouseY < this.getBottom();
+                && mouseY >= this.getY() && mouseY < this.getBottom();
         this.pressed = this.at(mouseX, mouseY);
         this.pressedTarget = this.target(this.pressed, mouseX);
         this.locking = this.editor.modifiers.lock();
@@ -611,13 +772,14 @@ final class HudPanelList extends AbstractWidget {
     void drag(double mouseY) {
         if (this.scrolling) {
             int thumb = this.thumbHeight();
-            double fraction = (mouseY - TOP - thumb / 2.0) / (this.height - thumb);
+            double fraction = (mouseY - this.getY() - thumb / 2.0) / (this.height - thumb);
             this.first = Math.clamp(Math.round(fraction * this.maximum()), 0, this.maximum());
             this.cursor = this.first;
         }
     }
 
     void scroll(double amount) {
+        this.lastClick = "";
         this.first = Math.clamp(this.first - (int) Math.signum(amount), 0, this.maximum());
         this.cursor = Math.clamp(this.cursor, this.first, this.first + this.capacity - 1);
     }
@@ -625,30 +787,59 @@ final class HudPanelList extends AbstractWidget {
     boolean release(double mouseX, double mouseY) {
         Row row = this.pressed;
         Target target = this.pressedTarget;
+        String previous = this.lastClick;
         this.cancelInteraction();
         if (row == null || row != this.at(mouseX, mouseY) || target != this.target(row, mouseX)) {
             return false;
         }
+        this.cursor = this.rows.indexOf(row);
+        if (target == Target.RESTORE || target == Target.DETACH) {
+            this.panel.changeFollowers(List.of(this.relations.get(row.id)), target == Target.RESTORE);
+            return false;
+        }
         if (target == Target.EYE) {
-            if (this.hiddenByParent(row.id)) {
-                return false;
-            }
-            this.toggleVisibility(row.id);
-            if (!this.search.empty()) {
+            if (!this.hiddenByParent(row.id)) {
+                this.toggleVisibility(row.id);
                 this.refresh();
             }
             return false;
         }
-        this.cursor = this.rows.indexOf(row);
         if (target == Target.EXPAND) {
             this.toggleExpanded(row);
             return false;
         }
-        return this.activate(row, this.locking || target == Target.UNLOCK);
+        boolean lock = target == Target.LOCK || this.locking && this.selectingElements() && !this.editor.editingGroup();
+        if (lock || row.group || !this.selectable(row) || this.targetMode != Link.NONE) {
+            return this.activate(row, lock);
+        }
+        long now = Util.getMillis();
+        if (row.id.equals(previous) && now - this.clickTime <= 250 && Math.hypot(mouseX - this.clickX, mouseY - this.clickY) < 4) {
+            if (this.followers) {
+                return this.editor.selectFollower(row.id);
+            }
+            this.checked.clear();
+            this.checked.add(this.selectionId(row.id));
+            this.apply();
+            return true;
+        }
+        this.activate(row, false);
+        this.lastClick = row.id;
+        this.clickTime = now;
+        this.clickX = mouseX;
+        this.clickY = mouseY;
+        return false;
     }
 
-    boolean activate() {
-        return this.cursor < this.rows.size() && this.activate(this.rows.get(this.cursor), this.editor.modifiers.lock());
+    boolean activate(int key) {
+        this.lastClick = "";
+        if (this.cursor >= this.rows.size()) {
+            return false;
+        }
+        Row row = this.rows.get(this.cursor);
+        if (this.followers && key != InputConstants.KEY_SPACE) {
+            return this.editor.selectFollower(row.id);
+        }
+        return this.activate(row, this.selectingElements() && !this.editor.editingGroup() && this.editor.modifiers.lock());
     }
 
     private boolean activate(Row row, boolean lock) {
@@ -657,30 +848,27 @@ final class HudPanelList extends AbstractWidget {
         }
         if (row.group) {
             this.toggleExpanded(row);
-        } else if (this.followers) {
-            return this.editor.selectFollower(row.id);
         } else if (this.targetMode != Link.NONE) {
             return this.editor.follow(row.id, this.targetMode);
-        } else if (lock && !this.editor.editingGroup()) {
-            this.editor.toggleLock(row.id);
-        } else if (this.view == View.CAPTURE) {
-            this.checked.clear();
-            this.checked.add(this.editor.target(row.id));
-            this.apply();
-            return true;
+        } else if (lock) {
+            this.toggleLock(row.id);
+            this.refresh();
         } else {
-            String selection = this.editor.target(row.id);
+            String selection = this.selectionId(row.id);
             if (!this.checked.add(selection)) {
                 this.checked.remove(selection);
             }
             if (!this.search.empty()) {
                 this.refresh();
+            } else if (this.followers) {
+                this.panel.updateFollowerButtons();
             }
         }
         return false;
     }
 
     void cancelInteraction() {
+        this.lastClick = "";
         this.scrolling = false;
         this.pressed = null;
         this.hovered = null;
