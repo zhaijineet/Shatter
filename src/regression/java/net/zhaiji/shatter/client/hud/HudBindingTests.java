@@ -1,12 +1,14 @@
 package net.zhaiji.shatter.client.hud;
 
+import com.google.gson.JsonObject;
 import net.zhaiji.shatter.client.hud.HudRule.Anchor;
 import net.zhaiji.shatter.client.hud.HudRule.Link;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import static net.zhaiji.shatter.client.hud.HudLayoutJsonTests.roundTrip;
 
 final class HudBindingTests {
     private static final String TARGET = "test:target";
@@ -42,7 +44,7 @@ final class HudBindingTests {
     private static void registeredDefaults() {
         HudLayout initial = HudLayout.DEFAULT;
         HudRule.installDefaults(Map.of(CHILD, full(TARGET)));
-        check(initial.empty() && !initial.active() && initial.entries().isEmpty());
+        check(initial.empty() && !initial.active() && HudLayoutJson.ids(initial).isEmpty());
         check(!initial.requiresBounds(TARGET) && !initial.requiresBounds(CHILD));
         HudLayout translated = SPACE.move(initial, List.of(TARGET), 7, -11);
         check(translated.active() && !translated.requiresBounds(TARGET) && !translated.requiresBounds(CHILD));
@@ -51,7 +53,7 @@ final class HudBindingTests {
         check(!translated.toggleLock(CHILD).toggleLock(TARGET).requiresBounds(CHILD));
         HudRule position = new HudRule(Anchor.NATIVE, 50, -16, 1, false, Link.FOLLOW, CHILD);
         HudRule.installDefaults(Map.of(CHILD, full(TARGET), METER, position, LABEL, full(METER)));
-        check(initial.empty() && initial.active() && initial.entries().isEmpty());
+        check(initial.empty() && initial.active() && HudLayoutJson.ids(initial).isEmpty());
         check(initial.requiresBounds(CHILD) && initial.requiresBounds(METER));
         check(!initial.requiresBounds(TARGET) && !initial.requiresBounds(LABEL));
         check(initial.followers(TARGET).equals(List.of(CHILD)) && initial.followers(CHILD).equals(List.of(METER)));
@@ -79,45 +81,45 @@ final class HudBindingTests {
         HudLayout hidden = HudLayout.DEFAULT.toggleHidden(List.of(CHILD));
         HudLayout detached = SPACE.anchor(HudLayout.DEFAULT, CHILD, Anchor.NATIVE);
         check(!detached.empty() && !detached.active() && detached.rule(CHILD).equals(HudRule.DEFAULT));
-        List<String> visibleEntries = detached.entries();
-        List<String> hiddenEntries = detached.toggleHidden(List.of(CHILD)).entries();
-        List<String> inheritedEntries = hidden.entries();
+        JsonObject visibleSettings = HudLayoutJson.write(detached);
+        JsonObject hiddenSettings = HudLayoutJson.write(detached.toggleHidden(List.of(CHILD)));
+        JsonObject inheritedSettings = HudLayoutJson.write(hidden);
         HudRule.installDefaults(Map.of());
-        HudLayout missing = HudLayout.read(visibleEntries, true);
-        check(!missing.empty() && missing.entries().equals(visibleEntries));
+        HudLayout missing = HudLayoutJson.read(visibleSettings);
+        check(missing.detached(CHILD) && !missing.empty() && HudLayoutJson.write(missing).equals(visibleSettings));
         check(missing.toggleLock(CHILD).toggleLock(CHILD).equals(missing));
-        check(HudLayout.read(missing.toggleLock(CHILD).entries(), true).toggleLock(CHILD).equals(missing));
+        check(roundTrip(missing.toggleLock(CHILD)).toggleLock(CHILD).equals(missing));
         HudLayout moved = SPACE.move(missing, List.of(CHILD), 7, -22);
-        check(SPACE.move(HudLayout.read(moved.entries(), true), List.of(CHILD), -7, 22).equals(missing));
+        check(SPACE.move(roundTrip(moved), List.of(CHILD), -7, 22).equals(missing));
         check(missing.resetSelected(List.of(CHILD)).empty());
         HudLayout grouped = SPACE.link(missing, List.of(CHILD), METER, Link.GROUP);
         String group = grouped.root(CHILD);
         check(HudLayout.isGroup(group));
-        for (HudLayout saved : List.of(grouped, HudLayout.read(grouped.entries(), true))) {
+        for (HudLayout saved : List.of(grouped, roundTrip(grouped))) {
             check(HudGroups.dissolve(SPACE, saved, group).equals(missing));
         }
-        HudLayout ungrouped = HudGroups.dissolve(SPACE, HudLayout.read(grouped.entries(), true), group);
-        HudLayout missingHidden = HudLayout.read(hiddenEntries, true);
-        check(missingHidden.toggleHidden(List.of(CHILD)).entries().equals(visibleEntries));
-        HudLayout inherited = HudLayout.read(inheritedEntries, true);
+        HudLayout ungrouped = HudGroups.dissolve(SPACE, roundTrip(grouped), group);
+        HudLayout missingHidden = HudLayoutJson.read(hiddenSettings);
+        check(HudLayoutJson.write(missingHidden.toggleHidden(List.of(CHILD))).equals(visibleSettings));
+        HudLayout inherited = HudLayoutJson.read(inheritedSettings);
         HudRule.installDefaults(defaults);
-        check(HudLayout.read(ungrouped.entries(), true).equals(detached));
-        check(HudLayout.read(inherited.entries(), true).equals(hidden));
-        HudLayout restored = HudLayout.read(missingHidden.entries(), true);
+        check(roundTrip(ungrouped).equals(detached));
+        check(roundTrip(inherited).equals(hidden));
+        HudLayout restored = roundTrip(missingHidden);
         check(restored.rule(CHILD).equals(HudRule.DEFAULT) && restored.hidden(CHILD));
         check(restored.restoreBinding(CHILD).equals(hidden));
         HudLayout reverse = SPACE.link(detached, List.of(TARGET), CHILD, Link.FULL);
         rejected(() -> reverse.restoreBinding(CHILD));
         check(reverse.resetAll().empty() && reverse.resetUnlocked().empty());
-        HudLayout legacy = HudLayout.read(List.of(METER + "|NATIVE|0|0|1|false|OVERLAY|" + TARGET), true);
-        check(legacy.rule(METER).equals(full(TARGET)) && legacy.entries().getFirst().contains("|FULL|"));
         HudRule.installDefaults(Map.of());
     }
 
     private static void missingTarget() {
         HudRule.installDefaults(Map.of(), List.of(CHILD, METER, LABEL));
-        HudLayout missing = HudLayout.read(List.of(TARGET + "|NATIVE|11|8|2|true|NONE||hidden",
-                CHILD + "|NATIVE|7|9|1.5|false|FULL|" + TARGET, METER + "|NATIVE|23|4|1.75|false|FOLLOW|" + TARGET), true);
+        HudLayout missing = roundTrip(HudLayout.DEFAULT.update(Map.of(
+                TARGET, HudRule.DEFAULT.offset(11, 8).scale(2).locked(true),
+                CHILD, full(TARGET).offset(7, 9).scale(1.5),
+                METER, new HudRule(Anchor.NATIVE, 23, 4, 1.75, false, Link.FOLLOW, TARGET))).toggleHidden(List.of(TARGET)));
         check(!missing.hidden(CHILD) && !missing.locked(CHILD) && missing.root(CHILD).equals(CHILD));
         check(missing.rule(CHILD).parent().equals(TARGET) && missing.rule(METER).parent().equals(TARGET));
         check(SPACE.transform(missing, CHILD).identity() && SPACE.transform(missing, METER).scale() == 1.75);
@@ -126,9 +128,9 @@ final class HudBindingTests {
         HudLayout detached = SPACE.anchor(missing, CHILD, Anchor.NATIVE);
         check(SPACE.anchor(missing, METER, Anchor.NATIVE).rule(METER).equals(HudRule.DEFAULT.scale(1.75)));
         HudRule.installDefaults(Map.of(CHILD, full(TARGET)), SPACE.bounds().keySet());
-        HudLayout restored = HudLayout.read(missing.entries(), true);
+        HudLayout restored = roundTrip(missing);
         check(restored.hidden(CHILD) && restored.locked(CHILD) && restored.root(CHILD).equals(TARGET));
-        HudLayout unbound = HudLayout.read(detached.entries(), true);
+        HudLayout unbound = roundTrip(detached);
         check(!unbound.hidden(CHILD) && !unbound.locked(CHILD) && unbound.rule(CHILD).link() == Link.NONE);
         check(unbound.restoreBinding(CHILD) == unbound && unbound.resetSelected(List.of(CHILD)).rule(CHILD).link() == Link.NONE);
         check(unbound.resetUnlocked().rule(CHILD).link() == Link.NONE);
@@ -211,7 +213,7 @@ final class HudBindingTests {
         HudLayout full = SPACE.link(original, List.of(CHILD), TARGET, Link.FULL);
         equal(SPACE.box(full, CHILD), SPACE.box(original, CHILD));
         check(full.rule(TARGET).equals(original.rule(TARGET)) && full.root(CHILD).equals(TARGET));
-        check(full.equals(HudLayout.read(full.entries(), true)) && !full.requiresBounds(CHILD));
+        check(full.equals(roundTrip(full)) && !full.requiresBounds(CHILD));
         HudLayout moved = SPACE.move(full, List.of(CHILD, TARGET), 5, -16);
         equal(SPACE.box(moved, CHILD), SPACE.box(original, CHILD).move(5, -16));
         HudLayout scaled = SPACE.resize(moved, List.of(TARGET), 2);
@@ -235,7 +237,7 @@ final class HudBindingTests {
                 equal(SPACE.box(next, id), SPACE.box(chain, id));
             }
             check(next.rule(TARGET).equals(chain.rule(TARGET)) && next.rule(METER).equals(chain.rule(METER)));
-            check(HudLayout.read(next.entries(), true).equals(next));
+            check(roundTrip(next).equals(next));
         }
         HudHistory history = new HudHistory(chain);
         history.change(detached, "", 1);
@@ -245,7 +247,7 @@ final class HudBindingTests {
         check(history.current().equals(detached));
         HudLayout extremes = HudLayout.DEFAULT.update(Map.of(TARGET, HudRule.DEFAULT.scale(0.25), CHILD, HudRule.DEFAULT.scale(4)));
         HudLayout limited = SPACE.link(extremes, List.of(CHILD), TARGET, Link.FULL);
-        check(limited.rule(CHILD).scale() == 16 && limited.equals(HudLayout.read(limited.entries(), true)));
+        check(limited.rule(CHILD).scale() == 16 && limited.equals(roundTrip(limited)));
         check(SPACE.resize(limited, List.of(TARGET), 2) == limited);
         equal(SPACE.box(SPACE.anchor(limited, CHILD, Anchor.NATIVE), CHILD), SPACE.box(extremes, CHILD));
     }
@@ -308,7 +310,7 @@ final class HudBindingTests {
         HudLayout scaled = pending.resizeToPercent(moved, List.of(LABEL), 175);
         check(scaled.active() && scaled.requiresBounds(LABEL) && pending.box(scaled, LABEL) == null);
         check(pending.transform(scaled, LABEL).identity());
-        HudLayout restored = HudLayout.read(scaled.entries(), true);
+        HudLayout restored = roundTrip(scaled);
         check(restored.equals(scaled) && restored.rule(LABEL).anchor() == Anchor.CENTER);
         for (HudBox measured : List.of(new HudBox(12, 3, 32, 15), new HudBox(180, 140, 241, 183))) {
             for (int width : List.of(317, 640)) {
@@ -353,21 +355,19 @@ final class HudBindingTests {
         rejected(() -> SPACE.link(HudLayout.DEFAULT, List.of(TARGET), CHILD, Link.FULL));
         rejected(() -> HudLayout.DEFAULT.update(Map.of(CHILD, full(CHILD))));
         Map<String, HudRule> rules = new HashMap<>();
-        List<String> entries = new ArrayList<>();
         for (int index = 1; index < HudBindings.MAX_DEPTH; index++) {
             String id = "test:node/" + index;
             String parent = index == 1 ? CHILD : "test:node/" + (index - 1);
             rules.put(id, full(parent));
-            entries.add(id + "|NATIVE|0|0|1|false|FULL|" + parent);
         }
         check(HudBindings.depth(rules, "test:node/31") == HudBindings.MAX_DEPTH);
         rejected(() -> HudLayout.DEFAULT.update(rules));
-        HudLayout parsed = HudLayout.read(entries, true);
-        check(parsed.equals(HudLayout.read(parsed.entries(), true)));
-        HudLayout invalidTarget = HudLayout.read(List.of(TARGET + "|NATIVE|0|0|1|false|FULL|" + TARGET), true);
-        check(invalidTarget.empty() && invalidTarget.rule(CHILD).equals(full(TARGET)));
-        HudLayout reverse = HudLayout.read(List.of(TARGET + "|NATIVE|0|0|1|false|FULL|" + CHILD), true);
-        check(reverse.rule(TARGET).equals(full(CHILD)) && reverse.rule(CHILD).equals(HudRule.DEFAULT));
+        HudRule.installDefaults(Map.of());
+        JsonObject maximumChain = HudLayoutJson.write(HudLayout.DEFAULT.update(rules));
+        JsonObject reverse = HudLayoutJson.write(HudLayout.DEFAULT.update(Map.of(TARGET, full(CHILD))));
+        HudRule.installDefaults(Map.of(CHILD, full(TARGET)));
+        rejected(() -> HudLayoutJson.read(maximumChain));
+        rejected(() -> HudLayoutJson.read(reverse));
         rules.put("test:node/1", HudRule.DEFAULT.locked(true));
         rules.put(TARGET, full("test:node/31"));
         rules.put(CHILD, HudRule.DEFAULT);

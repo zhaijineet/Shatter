@@ -11,6 +11,7 @@ import net.zhaiji.shatter.client.hud.HudGroups;
 import net.zhaiji.shatter.client.hud.HudHistory;
 import net.zhaiji.shatter.client.hud.HudLayers;
 import net.zhaiji.shatter.client.hud.HudLayout;
+import net.zhaiji.shatter.client.hud.HudProfiles;
 import net.zhaiji.shatter.client.hud.HudRule;
 import net.zhaiji.shatter.client.hud.HudRule.Anchor;
 import net.zhaiji.shatter.client.hud.HudRule.Link;
@@ -30,6 +31,7 @@ import java.util.Map;
 final class HudEditor {
     final HudModifiers modifiers = new HudModifiers();
     private final HudLayout initial;
+    private final String profileId = HudProfiles.current().id();
     private final HudHistory history;
     private final List<String> selection = new ArrayList<>();
     private final HudPanel panel;
@@ -47,7 +49,7 @@ final class HudEditor {
     private Component message;
 
     HudEditor(HudLayout initial, Runnable returnToScale) {
-        this.initial = HudGroups.migrate(space(), initial);
+        this.initial = initial;
         this.history = new HudHistory(this.initial);
         this.returnToScale = returnToScale;
         this.canvas = new HudCanvas(this);
@@ -520,6 +522,20 @@ final class HudEditor {
         return layout().followers(primary()).stream().filter(this::available).toList();
     }
 
+    void selectParent() {
+        String parent = layout().rule(primary()).parent();
+        if (available(parent)) {
+            HudRule rule = layout().rule(parent);
+            groupId = rule.link() == Link.GROUP && !locked(rule.parent()) ? rule.parent() : "";
+            select(target(parent), false);
+        }
+    }
+
+    void arrange(HudLayout next) {
+        change(next);
+        selectionChanged();
+    }
+
     boolean selectFollower(String id) {
         if (!followers().contains(id)) {
             return false;
@@ -587,8 +603,12 @@ final class HudEditor {
         selectionChanged();
     }
 
-    private void showMessage(String key) {
-        message = HudPanel.text(key);
+    void showMessage(String key) {
+        notify(HudPanel.text(key));
+    }
+
+    void notify(Component notification) {
+        message = notification;
         messageUntil = Util.getMillis() + 2200;
     }
 
@@ -606,8 +626,12 @@ final class HudEditor {
         }
     }
 
+    boolean currentProfile() {
+        return profileId.equals(HudProfiles.current().id());
+    }
+
     void save() {
-        if (changed() && !ScaleRules.saveLayout(history.current())) {
+        if (changed() && (!currentProfile() || !ScaleRules.saveLayout(history.current()))) {
             showMessage("save_failed");
             return;
         }
@@ -618,7 +642,7 @@ final class HudEditor {
         returnToScale.run();
     }
 
-    private boolean changed() {
+    boolean changed() {
         return !initial.equals(history.current());
     }
 

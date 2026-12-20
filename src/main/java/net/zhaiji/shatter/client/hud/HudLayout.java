@@ -17,11 +17,8 @@ import java.util.regex.Pattern;
 public final class HudLayout {
     public static final HudLayout DEFAULT = new HudLayout(Map.of(), true, Map.of(), Set.of(), Map.of(), Set.of());
     public static final int MAX_GROUP_NAME_LENGTH = 32;
-    private static final Pattern IDENTIFIER = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
     private static final Pattern INVALID_GROUP_NAME = Pattern.compile("[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}]");
-    private static final String GROUP_PREFIX = "shatter:group/";
-    private static final String GROUP_NAME_PREFIX = "groupName|";
-    private static final String HIDDEN_PREFIX = "hidden|";
+    static final String GROUP_PREFIX = "shatter:group/";
     private final Map<String, HudRule> rules;
     private final Map<String, HudRule> defaults;
     private final Map<String, List<String>> groups;
@@ -31,17 +28,15 @@ public final class HudLayout {
     private final Set<String> detached;
     private final boolean snapping;
 
-    private HudLayout(Map<String, HudRule> rules, boolean snapping, Map<String, HudRule> defaults,
-                      Set<String> hidden, Map<String, String> groupNames, Set<String> detached) {
+    HudLayout(Map<String, HudRule> rules, boolean snapping, Map<String, HudRule> defaults,
+              Set<String> hidden, Map<String, String> groupNames, Set<String> detached) {
         Map<String, List<String>> groups = new HashMap<>();
         Set<String> overrides = new HashSet<>();
         rules.forEach((id, rule) -> {
-            if (rule.link() == Link.GROUP && isGroup(rule.parent())) {
+            if (rule.link() == Link.GROUP) {
                 groups.computeIfAbsent(rule.parent(), ignored -> new ArrayList<>()).add(id);
-                if (detached.contains(id)) {
-                    overrides.add(id);
-                }
-            } else if (rule.link() == Link.NONE && !isGroup(id) && (detached.contains(id) || HudRule.initial(id).link() != Link.NONE)) {
+            }
+            if (detached.contains(id) && (rule.link() == Link.GROUP || rule.link() == Link.NONE && !isGroup(id))) {
                 overrides.add(id);
             }
         });
@@ -128,7 +123,7 @@ public final class HudLayout {
         return new HudLayout(rules, snapping, defaults, hidden, next, detached);
     }
 
-    private static String normalizeGroupName(String name) {
+    static String normalizeGroupName(String name) {
         String stripped = name.strip();
         if (INVALID_GROUP_NAME.matcher(stripped).find()) {
             return null;
@@ -143,10 +138,6 @@ public final class HudLayout {
             number++;
         }
         return GROUP_PREFIX + number;
-    }
-
-    List<String> legacyMembers() {
-        return rules.keySet().stream().filter(id -> rule(id).link() == Link.GROUP && !isGroup(rule(id).parent())).sorted().toList();
     }
 
     public HudRule original(String id) {
@@ -247,6 +238,20 @@ public final class HudLayout {
         return rule(root(id)).locked();
     }
 
+    Set<String> savedIds() {
+        Set<String> ids = new HashSet<>(rules.keySet());
+        ids.addAll(hidden);
+        return ids;
+    }
+
+    HudRule savedRule(String id) {
+        return rules.get(id);
+    }
+
+    public boolean detached(String id) {
+        return detached.contains(id);
+    }
+
     public boolean explicitlyHidden(String id) {
         return hidden.contains(id);
     }
@@ -286,7 +291,7 @@ public final class HudLayout {
         return update(Map.of(root, rule.locked(!rule.locked())));
     }
 
-    private HudLayout mergeLocks() {
+    HudLayout mergeLocks() {
         Map<String, HudRule> changes = new HashMap<>();
         rules.forEach((id, rule) -> {
             if (rule.locked() && effective(id).sharesAdjustment()) {
@@ -349,7 +354,11 @@ public final class HudLayout {
             return this;
         }
         Map<String, HudRule> next = new HashMap<>(rules);
+        Set<String> overrides = new HashSet<>(detached);
         changes.forEach((id, rule) -> {
+            if (rule.link() == Link.NONE && HudRule.initial(id).link() != Link.NONE) {
+                overrides.add(id);
+            }
             if (!isGroup(id) && rule.equals(HudRule.initial(id)) && (!detached.contains(id) || rule.link() != Link.NONE)) {
                 next.remove(id);
             } else {
@@ -359,7 +368,7 @@ public final class HudLayout {
         if (next.equals(rules)) {
             return this;
         }
-        return new HudLayout(next, snapping, defaults, hidden, groupNames, detached).mergeLocks();
+        return new HudLayout(next, snapping, defaults, hidden, groupNames, overrides).mergeLocks();
     }
 
     public HudLayout resetSelected(List<String> ids) {
@@ -446,7 +455,13 @@ public final class HudLayout {
             return withHiddenAndNames(remaining, names);
         }
         repairBindings(next, keptDefaults);
-        return new HudLayout(next, snapping, keptDefaults, remaining, names, detached);
+        Set<String> overrides = new HashSet<>(detached);
+        next.forEach((id, rule) -> {
+            if (rule.link() == Link.NONE && HudRule.initial(id).link() != Link.NONE) {
+                overrides.add(id);
+            }
+        });
+        return new HudLayout(next, snapping, keptDefaults, remaining, names, overrides);
     }
 
     HudBox source(String id, Map<String, HudBox> bounds) {
@@ -527,23 +542,22 @@ public final class HudLayout {
             return rule.anchor() == Anchor.NATIVE && rule.link() == Link.NONE
                     ? new HudTransform(rule.scale(), rule.offsetX(), rule.offsetY()) : HudTransform.IDENTITY;
         }
-        if (rule.link() == Link.GROUP && isGroup(rule.parent())) {
+        if (rule.link() == Link.GROUP) {
             HudTransform group = transform(rule.parent(), bounds, width, height, cache);
             double scale = Math.clamp(group.scale() * rule.scale(), 0.25, 4.0);
             return new HudTransform(scale, group.horizontal(rule.offsetX()) - box.centerX() * scale,
                     group.vertical(rule.offsetY()) - box.centerY() * scale);
         }
-        if (rule.link() != Link.NONE) {
+        if (rule.link() == Link.FOLLOW) {
             HudBox parent = source(rule.parent(), bounds);
             if (parent == null) {
                 return isGroup(id) ? nativeGroup(id, width, height, HudRule.DEFAULT) : HudTransform.IDENTITY;
             }
             HudTransform transform = transform(rule.parent(), bounds, width, height, cache);
-            double factor = rule.link() == Link.GROUP ? transform.scale() : 1;
-            double scale = Math.clamp(rule.scale() * factor, 0.25, 4.0);
+            double scale = rule.scale();
             return new HudTransform(scale,
-                    transform.horizontal(parent.centerX()) + rule.offsetX() * factor - box.centerX() * scale,
-                    transform.vertical(parent.centerY()) + rule.offsetY() * factor - box.centerY() * scale);
+                    transform.horizontal(parent.centerX()) + rule.offsetX() - box.centerX() * scale,
+                    transform.vertical(parent.centerY()) + rule.offsetY() - box.centerY() * scale);
         }
         Anchor anchor = rule.anchor();
         if (anchor == Anchor.NATIVE) {
@@ -557,134 +571,6 @@ public final class HudLayout {
         return new HudTransform(rule.scale(),
                 width * anchor.horizontal + rule.offsetX() - (box.left() + box.width() * anchor.horizontal) * rule.scale(),
                 height * anchor.vertical + rule.offsetY() - (box.top() + box.height() * anchor.vertical) * rule.scale());
-    }
-
-    private String savedLink(String id, HudRule rule) {
-        if (!detached.contains(id) || rule.equals(HudRule.DEFAULT)) {
-            return rule.link().name();
-        }
-        return rule.link() == Link.GROUP ? "DETACHED_GROUP" : "DETACHED";
-    }
-
-    public List<String> entries() {
-        Set<String> saved = new HashSet<>(rules.keySet());
-        saved.addAll(hidden);
-        List<String> entries = new ArrayList<>();
-        for (String id : saved.stream().sorted().toList()) {
-            if (!rules.containsKey(id)) {
-                // 只改显隐时不把当前模组的默认绑定固化为用户规则。
-                entries.add(HIDDEN_PREFIX + id);
-                continue;
-            }
-            HudRule rule = rule(id);
-            String entry = String.join("|", id, rule.anchor().name(), Double.toString(rule.offsetX()), Double.toString(rule.offsetY()),
-                    Double.toString(rule.scale()), Boolean.toString(rule.locked()),
-                    savedLink(id, rule), rule.parent());
-            HudRule original = defaults.get(id);
-            if (original != null) {
-                entry = String.join("|", entry, original.anchor().name(), Double.toString(original.offsetX()),
-                        Double.toString(original.offsetY()), Double.toString(original.scale()));
-            }
-            entries.add(hidden.contains(id) ? entry + "|hidden" : entry);
-            if (groupNames.containsKey(id)) {
-                entries.add(GROUP_NAME_PREFIX + id + "|" + groupName(id));
-            }
-        }
-        return List.copyOf(entries);
-    }
-
-    public static HudLayout read(List<? extends String> entries, boolean snapping) {
-        Map<String, HudRule> rules = new HashMap<>();
-        Map<String, HudRule> defaults = new HashMap<>();
-        Set<String> hidden = new HashSet<>();
-        Set<String> detached = new HashSet<>();
-        Map<String, String> groupNames = new HashMap<>();
-        for (String entry : entries) {
-            if (entry == null) {
-                continue;
-            }
-            if (entry.startsWith(HIDDEN_PREFIX)) {
-                String id = entry.substring(HIDDEN_PREFIX.length());
-                if (IDENTIFIER.matcher(id).matches() && !isGroup(id) && !rules.containsKey(id)) {
-                    hidden.add(id);
-                }
-                continue;
-            }
-            if (entry.startsWith(GROUP_NAME_PREFIX)) {
-                String[] parts = entry.split("\\|", 3);
-                if (parts.length == 3 && isGroup(parts[1])) {
-                    String name = normalizeGroupName(parts[2]);
-                    if (name != null && !name.isEmpty()) {
-                        groupNames.putIfAbsent(parts[1], name);
-                    }
-                }
-                continue;
-            }
-            String[] parts = entry.split("\\|", -1);
-            String id = parts[0];
-            boolean hide = (parts.length == 9 || parts.length == 13) && parts[parts.length - 1].equals("hidden");
-            int fields = hide ? parts.length - 1 : parts.length;
-            if (fields != 8 && fields != 12 || !IDENTIFIER.matcher(id).matches() || rules.containsKey(id) || hidden.contains(id)) {
-                continue;
-            }
-            try {
-                Link link = switch (parts[6]) {
-                    case "OVERLAY" -> Link.FULL;
-                    case "DETACHED" -> Link.NONE;
-                    case "DETACHED_GROUP" -> Link.GROUP;
-                    default -> Link.valueOf(parts[6]);
-                };
-                String parent = parts[7];
-                boolean group = isGroup(id);
-                boolean member = link == Link.GROUP && isGroup(parent);
-                if (link == Link.NONE ? !parent.isEmpty() : !IDENTIFIER.matcher(parent).matches()) {
-                    continue;
-                }
-                if ((group || member) != (fields == 12) || parts[6].equals("DETACHED_GROUP") && !member
-                        || group && (!id.matches("shatter:group/[1-9][0-9]*")
-                        || link != Link.NONE && link != Link.FOLLOW) || !(parts[5].equals("true") || parts[5].equals("false"))) {
-                    continue;
-                }
-                HudRule rule = parseRule(parts, 1, Boolean.parseBoolean(parts[5]), link, parent);
-                if (group || member) {
-                    HudRule original = parseRule(parts, 8, false, member ? Link.GROUP : Link.NONE, member ? parent : "");
-                    defaults.put(id, original);
-                }
-                if (hide) {
-                    hidden.add(id);
-                }
-                if (!group && (rule.equals(HudRule.DEFAULT) || parts[6].equals("DETACHED") || parts[6].equals("DETACHED_GROUP"))) {
-                    // 兼容旧版用零偏移NONE记录的明确解绑，之后修改位置或锁定仍保留该选择。
-                    detached.add(id);
-                }
-                rules.put(id, rule);
-            } catch (IllegalArgumentException ignored) {
-                // 单条手写配置无效时保留其他元素。
-            }
-        }
-        repairBindings(rules, defaults);
-        Map<String, Integer> counts = new HashMap<>();
-        for (HudRule rule : rules.values()) {
-            if (rule.link() == Link.GROUP) {
-                counts.merge(rule.parent(), 1, Integer::sum);
-            }
-        }
-        rules.keySet().removeIf(id -> isGroup(id) && counts.getOrDefault(id, 0) < 2);
-        for (var entry : rules.entrySet()) {
-            String parent = entry.getValue().parent();
-            if (isGroup(parent) && !rules.containsKey(parent)) {
-                // 缺失组节点时断开引用，不能隐式恢复反向覆盖关系形成循环。
-                entry.setValue(HudRule.DEFAULT);
-                if (!isGroup(entry.getKey())) {
-                    defaults.remove(entry.getKey());
-                }
-            }
-        }
-        rules.entrySet().removeIf(entry -> !isGroup(entry.getKey()) && !detached.contains(entry.getKey())
-                && entry.getValue().equals(HudRule.initial(entry.getKey())));
-        defaults.keySet().retainAll(rules.keySet());
-        hidden.removeIf(id -> isGroup(id) && !rules.containsKey(id));
-        return new HudLayout(rules, snapping, defaults, hidden, groupNames, detached).mergeLocks();
     }
 
     private static void repairBindings(Map<String, HudRule> rules, Map<String, HudRule> defaults) {
@@ -710,19 +596,6 @@ public final class HudLayout {
                 current = rules.getOrDefault(current, HudRule.initial(current)).parent();
             }
         }
-    }
-
-    private static HudRule parseRule(String[] parts, int start, boolean locked, Link link, String parent) {
-        Anchor anchor = Anchor.valueOf(parts[start]);
-        double horizontal = Double.parseDouble(parts[start + 1]);
-        double vertical = Double.parseDouble(parts[start + 2]);
-        double scale = Double.parseDouble(parts[start + 3]);
-        HudRule rule = new HudRule(anchor, horizontal, vertical, scale, locked, link, parent);
-        if (!(Math.abs(horizontal) <= HudRule.MAX_OFFSET && Math.abs(vertical) <= HudRule.MAX_OFFSET)
-                || !Double.isFinite(scale) || !rule.scale(scale).equals(rule)) {
-            throw new IllegalArgumentException("Invalid HUD transform");
-        }
-        return rule;
     }
 
     @Override

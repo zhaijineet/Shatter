@@ -8,6 +8,7 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.LayeredDraw;
 import net.neoforged.neoforge.client.gui.GuiLayerManager;
+import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudLayers;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -37,6 +38,13 @@ public abstract class GuiLayerManagerMixin {
             return;
         }
         HudLayers.frame(graphics, layers, () -> original.call(graphics, deltaTracker));
+    }
+
+    @Inject(method = "renderInner", at = @At("RETURN"))
+    private void shatter$captureHint(GuiGraphics graphics, DeltaTracker deltaTracker, CallbackInfo callback) {
+        if (shatter$mainHud && HudCapture.active()) {
+            HudCapture.renderHint(graphics);
+        }
     }
 
     @WrapOperation(

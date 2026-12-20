@@ -3,9 +3,10 @@ package net.zhaiji.shatter.client.hud;
 import net.zhaiji.shatter.client.hud.HudRule.Anchor;
 import net.zhaiji.shatter.client.hud.HudRule.Link;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+
+import static net.zhaiji.shatter.client.hud.HudLayoutJsonTests.roundTrip;
 
 public final class HudLayoutTests {
     private static final String FOOD = "minecraft:food_level";
@@ -20,6 +21,7 @@ public final class HudLayoutTests {
 
     public static void run() {
         HudBindingTests.run();
+        HudLayoutJsonTests.run();
         HudRule food = new HudRule(Anchor.NATIVE, 0, 0, 1, false, Link.FULL, FOOD);
         HudRule.installDefaults(Map.of(SATURATION, food, "appleskin:hunger_restored", food, "appleskin:exhaustion_level", food,
                 "appleskin:health_restored", new HudRule(Anchor.NATIVE, 0, 0, 1, false, Link.FULL, HEALTH)));
@@ -62,15 +64,8 @@ public final class HudLayoutTests {
 
         HudLayout changed = SPACE.move(named, List.of(group), -8, 3).toggleSnap().toggleHidden(List.of(group)).toggleLock(FOOD);
         check(changed.groupName(group).equals(name) && changed.resetUnlocked().equals(changed));
-        check(changed.equals(HudLayout.read(changed.entries().reversed(), false)));
-        check(named.entries().containsAll(grouped.entries()) && named.renameGroup(group, "").entries().equals(grouped.entries()));
-        List<String> malformed = new ArrayList<>(grouped.entries());
-        malformed.add(null);
-        malformed.addAll(List.of("groupName|", "groupName|" + FOOD + "|无效", "groupName|" + group + "|坏\0名称",
-                "groupName|" + grouped.nextGroup() + "|孤立"));
-        check(HudLayout.read(malformed, true).equals(grouped));
-        List<String> incomplete = named.entries().stream().filter(entry -> !entry.startsWith(HEALTH + "|")).toList();
-        check(HudLayout.read(incomplete, true).equals(HudLayout.DEFAULT));
+        check(changed.equals(roundTrip(changed)));
+        check(HudLayoutJson.write(named.renameGroup(group, "")).equals(HudLayoutJson.write(grouped)));
 
         HudLayout second = SPACE.link(SPACE.anchor(named, SATURATION, Anchor.NATIVE), List.of(ENERGY), SATURATION, Link.GROUP);
         String other = second.root(ENERGY);
@@ -83,7 +78,7 @@ public final class HudLayoutTests {
         check(separate.groupName(group).isEmpty() && separate.groupName(other).equals("能量"));
         HudLayout regrouped = SPACE.link(separate, List.of(HEALTH), FOOD, Link.GROUP);
         check(regrouped.root(FOOD).equals(group) && regrouped.groupName(group).isEmpty());
-        check(regrouped.equals(HudLayout.read(regrouped.entries(), true)));
+        check(regrouped.equals(roundTrip(regrouped)));
 
         HudHistory history = new HudHistory(grouped);
         history.change(named, "", 1);
@@ -97,7 +92,7 @@ public final class HudLayoutTests {
     private static void visibility() {
         HudLayout hidden = HudLayout.DEFAULT.toggleHidden(List.of(SATURATION));
         check(hidden.hidden(SATURATION) && !hidden.hidden(FOOD) && !hidden.empty());
-        check(hidden.equals(HudLayout.read(hidden.entries(), true)));
+        check(hidden.equals(roundTrip(hidden)));
         HudLayout both = hidden.toggleHidden(List.of(SATURATION, FOOD));
         check(both.explicitlyHidden(SATURATION) && both.hidden(FOOD));
         check(both.toggleHidden(List.of(FOOD, SATURATION)).equals(HudLayout.DEFAULT));
@@ -114,10 +109,10 @@ public final class HudLayoutTests {
         check(member.hidden(SATURATION) && !member.explicitlyHidden(SATURATION) && !member.hidden(HEALTH));
         HudLayout whole = member.toggleHidden(List.of(group));
         check(whole.hidden(FOOD) && whole.hidden(HEALTH) && whole.hidden(SATURATION));
-        check(whole.equals(HudLayout.read(whole.entries(), true)) && whole.toggleHidden(List.of(group)).equals(member));
+        check(whole.equals(roundTrip(whole)) && whole.toggleHidden(List.of(group)).equals(member));
         HudLayout separate = HudGroups.dissolve(SPACE, whole, group);
         check(!separate.hidden(group) && separate.hidden(HEALTH) && separate.hidden(FOOD));
-        check(separate.equals(HudLayout.read(separate.entries(), true)));
+        check(separate.equals(roundTrip(separate)));
         HudLayout following = SPACE.link(whole, List.of(ENERGY), group, Link.FOLLOW);
         check(!following.hidden(ENERGY));
         HudHistory history = new HudHistory(grouped);
@@ -126,10 +121,10 @@ public final class HudLayoutTests {
         check(history.current().equals(grouped));
         history.redo();
         check(history.current().equals(whole));
-        HudLayout missing = HudLayout.read(List.of("absent:bar|NATIVE|4|0|1|false|NONE||hidden",
-                HEALTH + "|NATIVE|2|4|1|false|NONE||bad", group + "|NATIVE|0|0|1|false|NONE||TOP|1|1|1|hidden"), true);
+        HudLayout missing = HudLayout.DEFAULT.update(Map.of("absent:bar", HudRule.DEFAULT.offset(4, 0)))
+                .toggleHidden(List.of("absent:bar"));
         check(missing.hidden("absent:bar") && !missing.hidden(group) && missing.rule(HEALTH).equals(HudRule.DEFAULT));
-        check(missing.equals(HudLayout.read(missing.entries(), true)) && missing.resetUnlocked().empty());
+        check(missing.equals(roundTrip(missing)) && missing.resetUnlocked().empty());
         System.out.println("Shatter: HUD visibility, group inheritance, overlays and persistence passed");
     }
 
@@ -145,7 +140,7 @@ public final class HudLayoutTests {
         check(SPACE.transform(moved, "appleskin:health_restored").equals(SPACE.transform(moved, HEALTH)));
         HudLayout detached = SPACE.anchor(moved, SATURATION, Anchor.NATIVE);
         equal(SPACE.box(moved, SATURATION), SPACE.box(detached, SATURATION));
-        HudLayout restored = HudLayout.read(detached.entries(), true);
+        HudLayout restored = roundTrip(detached);
         check(restored.rule(SATURATION).parent().isEmpty());
         check(restored.equals(detached));
         HudLayout independent = SPACE.move(restored, List.of(SATURATION), -10, 0);
@@ -237,7 +232,7 @@ public final class HudLayoutTests {
         HudLayout locked = detached.update(Map.of(FOOD, detached.rule(FOOD).locked(true)));
         check(SPACE.move(locked, List.of(FOOD), 0, 20).equals(locked));
         check(SPACE.resize(locked, List.of(FOOD), 2).equals(locked));
-        check(HudLayout.read(locked.entries(), true).equals(locked));
+        check(roundTrip(locked).equals(locked));
     }
 
     private static void independentGroups() {
@@ -248,7 +243,7 @@ public final class HudLayoutTests {
         String group = grouped.root(FOOD);
         check(HudLayout.isGroup(group) && grouped.root(HEALTH).equals(group) && grouped.root(SATURATION).equals(group));
         check(grouped.equals(SPACE.link(start, members.reversed(), HEALTH, Link.GROUP)));
-        check(grouped.equals(HudLayout.read(grouped.entries(), true)));
+        check(grouped.equals(roundTrip(grouped)));
         for (String member : members) {
             equal(SPACE.box(grouped, member), SPACE.box(start, member));
         }
@@ -272,29 +267,19 @@ public final class HudLayoutTests {
             HudLayout resized = inside.resizeToPercent(moved, List.of(HEALTH), 150);
             equal(SPACE.box(resized, FOOD), SPACE.box(scaled, FOOD));
             check(Math.abs(SPACE.transform(resized, HEALTH).scale() - 1.5) < 1.0E-7);
-            check(resized.equals(HudLayout.read(resized.entries(), true)));
+            check(resized.equals(roundTrip(resized)));
             HudLayout resetMember = inside.apply(resized, Map.of(HEALTH, resized.original(HEALTH)));
             equal(SPACE.box(resetMember, HEALTH), SPACE.box(scaled, HEALTH));
             equal(SPACE.box(resetMember, FOOD), SPACE.box(scaled, FOOD));
             check(resized.resetSelected(whole).equals(grouped));
             HudLayout detached = HudGroups.dissolve(SPACE, resized, group);
-            check(detached.members(group).isEmpty() && detached.equals(HudLayout.read(detached.entries(), true)));
+            check(detached.members(group).isEmpty() && detached.equals(roundTrip(detached)));
             for (String member : members) {
                 equal(SPACE.box(resized, member), SPACE.box(detached, member));
             }
             checkCorners(inside, scaled, List.of(HEALTH), List.of(HEALTH));
         }
-        HudLayout legacy = HudLayout.read(List.of(FOOD + "|RIGHT|-3|11|1.4|false|NONE|",
-                HEALTH + "|NATIVE|-101|-10|0.75|false|GROUP|" + FOOD,
-                ENERGY + "|NATIVE|-5|13|1.25|false|GROUP|" + HEALTH), false);
-        HudLayout migrated = HudGroups.migrate(SPACE, legacy);
-        check(!migrated.snapping() && migrated.members(migrated.root(HEALTH)).size() == 3);
-        for (String id : List.of(HEALTH, FOOD, ENERGY, SATURATION)) {
-            equal(SPACE.box(migrated, id), SPACE.box(legacy, id));
-        }
-        check(HudLayout.read(migrated.entries(), false).equals(migrated));
         HudSpace partial = new HudSpace(Map.of(HEALTH, SPACE.bounds().get(HEALTH)), SPACE.width(), SPACE.height());
-        check(HudGroups.migrate(partial, legacy).equals(legacy));
         check(HudGroups.dissolve(partial, grouped, group).equals(grouped));
         check(partial.resize(grouped, whole, 4).rule(group).scale() == 3.2);
         HudLayout follower = SPACE.link(grouped, whole, ENERGY, Link.FOLLOW);
@@ -324,14 +309,11 @@ public final class HudLayoutTests {
         HudLayout mixed = SPACE.move(locked, List.of(FOOD, ENERGY), 4, 9);
         equal(SPACE.box(mixed, ENERGY), SPACE.box(locked, ENERGY).move(4, 9));
         equal(SPACE.box(mixed, FOOD), SPACE.box(locked, FOOD));
-        HudLayout legacy = HudLayout.read(List.of(FOOD + "|NATIVE|101|0|1|true|GROUP|" + HEALTH,
-                SATURATION + "|NATIVE|0|0|1|true|OVERLAY|" + FOOD), true);
-        HudLayout migrated = HudGroups.migrate(SPACE, legacy);
-        check(migrated.equals(locked));
-        check(!migrated.rule(SATURATION).locked() && !migrated.rule(FOOD).locked() && migrated.rule(migrated.root(HEALTH)).locked());
-        check(HudLayout.read(migrated.entries(), true).equals(locked));
-        HudHistory history = new HudHistory(migrated);
-        history.change(migrated.toggleLock(FOOD), "", 1);
+        HudLayout restored = roundTrip(locked);
+        check(restored.equals(locked));
+        check(!restored.rule(SATURATION).locked() && !restored.rule(FOOD).locked() && restored.rule(restored.root(HEALTH)).locked());
+        HudHistory history = new HudHistory(restored);
+        history.change(restored.toggleLock(FOOD), "", 1);
         HudLayout detached = SPACE.anchor(history.current(), SATURATION, Anchor.NATIVE);
         history.change(detached.toggleLock(SATURATION), "", 2);
         check(history.current().locked(SATURATION) && !history.current().locked(FOOD));
@@ -360,7 +342,7 @@ public final class HudLayoutTests {
             }
             check(result.rule(FOOD).link() == Link.FOLLOW && result.rule(HEALTH).equals(locked.rule(HEALTH)));
             check(SPACE.protectLocked(locked, result).equals(result));
-            check(HudLayout.read(result.entries(), true).equals(result));
+            check(roundTrip(result).equals(result));
         }
         HudLayout moved = SPACE.move(locked.toggleLock(FOOD), parent, 12, -3);
         equal(SPACE.box(moved, FOOD), SPACE.box(locked, FOOD).move(12, -3));
@@ -455,7 +437,7 @@ public final class HudLayoutTests {
             }
             check(space.transform(resized, SATURATION).equals(space.transform(resized, FOOD)));
             check(space.resizeFromCorner(layout, roots, range, corner, 0, 0).equals(layout));
-            check(HudLayout.read(resized.entries(), true).equals(resized));
+            check(roundTrip(resized).equals(resized));
         }
     }
 
@@ -514,7 +496,8 @@ public final class HudLayoutTests {
         check(!changed.equals(saved));
         HudLayout restored = space.resizeToPercent(changed, selection, percent);
         if (!restored.equals(saved)) {
-            throw new AssertionError("Round trip at " + percent + "% with step " + step + ": " + saved.entries() + " -> " + restored.entries());
+            throw new AssertionError("Round trip at " + percent + "% with step " + step + ": "
+                    + HudLayoutJson.write(saved) + " -> " + HudLayoutJson.write(restored));
         }
     }
 
@@ -574,28 +557,15 @@ public final class HudLayoutTests {
     }
 
     private static void configuration() {
-        HudLayout parsed = HudLayout.read(List.of("incomplete", FOOD + "|NATIVE|NaN|1|1|false|NONE|",
-                HEALTH + "|LEFT|2|3|Infinity|false|NONE|", "uninstalled:bar|NATIVE|1.5|3|2|true|NONE|",
-                ENERGY + "|NATIVE|3|4|1|false|FOLLOW|" + ENERGY), false);
-        check(!parsed.snapping() && parsed.rule(FOOD).equals(HudRule.DEFAULT));
-        check(parsed.rule(HEALTH).equals(HudRule.DEFAULT));
-        check(parsed.rule("uninstalled:bar").locked());
-        check(parsed.rule(ENERGY).parent().isEmpty());
-        HudLayout restored = HudLayout.read(parsed.entries(), parsed.snapping());
-        check(restored.rule("uninstalled:bar").equals(parsed.rule("uninstalled:bar")));
+        HudLayout parsed = HudLayout.DEFAULT.toggleSnap().update(Map.of("uninstalled:bar",
+                HudRule.DEFAULT.offset(1.5, 3).scale(2).locked(true)));
+        HudLayout restored = roundTrip(parsed);
+        check(restored.equals(parsed) && !restored.snapping() && restored.rule("uninstalled:bar").locked());
         check(SPACE.transform(restored, ENERGY).identity());
-        String missing = "shatter:group/27";
-        HudLayout incomplete = HudLayout.read(List.of(
-                FOOD + "|NATIVE|0|0|1|false|FOLLOW|" + SATURATION,
-                SATURATION + "|NATIVE|0|0|1|false|GROUP|" + missing + "|NATIVE|0|0|1",
-                HEALTH + "|NATIVE|1|2|1|false|GROUP|" + missing + "|NATIVE|1|2|1",
-                ENERGY + "|NATIVE|3|4|1|false|NONE|"), true);
-        check(incomplete.rule(HEALTH).equals(HudRule.DEFAULT) && incomplete.rule(SATURATION).parent().isEmpty());
-        check(incomplete.rule(ENERGY).offsetX() == 3 && incomplete.equals(HudLayout.read(incomplete.entries(), true)));
         HudLayout extreme = HudLayout.DEFAULT.update(Map.of(HEALTH, HudRule.DEFAULT.offset(HudRule.MAX_OFFSET, 0),
                 FOOD, HudRule.DEFAULT.offset(HudRule.MAX_OFFSET, 0)));
         HudLayout boundary = SPACE.link(extreme, List.of(HEALTH, FOOD), FOOD, Link.GROUP);
-        check(HudLayout.isGroup(boundary.root(FOOD)) && boundary.equals(HudLayout.read(boundary.entries(), true)));
+        check(HudLayout.isGroup(boundary.root(FOOD)) && boundary.equals(roundTrip(boundary)));
         HudLayout overflow = SPACE.move(extreme, List.of(HEALTH, FOOD), 0, HudRule.MAX_OFFSET);
         check(SPACE.link(overflow, List.of(HEALTH, FOOD), FOOD, Link.GROUP) == overflow);
     }

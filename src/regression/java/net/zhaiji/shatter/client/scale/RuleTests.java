@@ -31,7 +31,7 @@ public final class RuleTests {
         multipleGuiTargets();
         chatFallback();
         mergeAndCancel();
-        legacyEntries();
+        preserveUnrelatedEntries();
         invalidEntries();
     }
 
@@ -43,9 +43,9 @@ public final class RuleTests {
                 "package:net.zhaiji.shatter", "package:net.zhaiji", "package:net", "mod:example", "gui"
         );
         expect(targets, screen.targets());
-        RuleSet legacy = new RuleSet(List.of("java.lang.Object=1.1", "package:net=0.75"));
-        expect("java.lang.Object", legacy.match(screen, null));
-        expect("package:net", legacy.match(screen, "java.lang.Object"));
+        RuleSet bounded = new RuleSet(List.of("java.lang.Object=1.1", "package:net=0.75"));
+        expect("package:net", bounded.match(screen, null));
+        expect(targets, bounded.targets(screen));
         List<String> entries = new ArrayList<>();
         for (int index = targets.size() - 2; index >= 0; index--) {
             entries.add(targets.get(index) + "=1.25");
@@ -469,7 +469,7 @@ public final class RuleTests {
         );
         RuleSet rules = new RuleSet(entries);
         ScaleDraft draft = new ScaleDraft(screen, rules, 1.1, 0.9, 3, 2);
-        expect(true, draft.targets().contains("java.lang.Object"));
+        expect(false, draft.targets().contains("java.lang.Object"));
         expect(false, draft.changed());
         draft.set(child, draft.value(child));
         expect(true, draft.changed());
@@ -484,7 +484,7 @@ public final class RuleTests {
         draft.follow(parent);
         draft.set("mod:example", 1.0);
         expect(0.85246813579, draft.value(child));
-        expect("java.lang.Object", draft.fallback(child));
+        expect("package:net", draft.fallback(child));
         expect(parent, rules.match(screen, null));
         ScaleDraft reopened = new ScaleDraft(screen, rules, 1.1, 0.9, 3, 2);
         expect(false, reopened.changed());
@@ -505,7 +505,7 @@ public final class RuleTests {
         expect(null, saved.override(parent));
     }
 
-    private static void legacyEntries() {
+    private static void preserveUnrelatedEntries() {
         String key = "net.minecraft.client.gui.screens.inventory.InventoryScreen";
         List<String> entries = new ArrayList<>(List.of(
                 "future:example=2", key + "=bad", " " + key + " = 0.9 ", "not a rule", key + "=3", "mod:example=4"

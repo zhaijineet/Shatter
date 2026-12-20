@@ -6,7 +6,6 @@ import net.zhaiji.shatter.client.hud.HudRule.Link;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -19,10 +18,6 @@ public final class HudGroups {
                 || layout.rule(id).sharesAdjustment() || layout.rule(id).link() == Link.FOLLOW && !space.canDetach(layout, id))) {
             return layout;
         }
-        return create(space, layout, members, HudRule.DEFAULT);
-    }
-
-    private static HudLayout create(HudSpace space, HudLayout layout, List<String> members, HudRule previous) {
         if (!space.bounds().keySet().containsAll(members)) {
             return layout;
         }
@@ -41,27 +36,10 @@ public final class HudGroups {
             }
             children.put(id, new HudRule(Anchor.NATIVE, horizontal, vertical, space.transform(layout, id).scale(), false, Link.GROUP, group));
         }
-        HudRule placement = HudRule.DEFAULT.locked(previous.locked());
-        if (previous.link() == Link.FOLLOW) {
-            HudBox parent = space.box(layout, previous.parent());
-            if (parent == null) {
-                return layout;
-            }
-            placement = new HudRule(Anchor.NATIVE, range.centerX() - parent.centerX(), range.centerY() - parent.centerY(),
-                    1, previous.locked(), Link.FOLLOW, previous.parent());
-        } else if (previous.anchor() != Anchor.NATIVE) {
-            Anchor anchor = previous.anchor();
-            placement = new HudRule(anchor, range.left() - (space.width() - range.width()) * anchor.horizontal,
-                    range.top() - (space.height() - range.height()) * anchor.vertical, 1, previous.locked(), Link.NONE, "");
-        }
-        if (!validOffset(origin) || !validOffset(placement)) {
+        if (Math.abs(origin.offsetX()) > HudRule.MAX_OFFSET || Math.abs(origin.offsetY()) > HudRule.MAX_OFFSET) {
             return layout;
         }
-        return layout.addGroup(group, placement, origin, children);
-    }
-
-    private static boolean validOffset(HudRule rule) {
-        return Math.abs(rule.offsetX()) <= HudRule.MAX_OFFSET && Math.abs(rule.offsetY()) <= HudRule.MAX_OFFSET;
+        return layout.addGroup(group, HudRule.DEFAULT, origin, children);
     }
 
     private static Anchor nearest(double horizontal, double vertical) {
@@ -73,27 +51,6 @@ public final class HudGroups {
             }
         }
         return Anchor.CENTER;
-    }
-
-    /**
-     * 在有原始测量数据时把旧主从组合展平，未加载模组的旧规则留待下次编辑。
-     */
-    public static HudLayout migrate(HudSpace space, HudLayout layout) {
-        Map<String, List<String>> groups = new LinkedHashMap<>();
-        for (String member : layout.legacyMembers()) {
-            String root = layout.root(member);
-            if (!HudLayout.isGroup(root)) {
-                groups.computeIfAbsent(root, ignored -> new ArrayList<>(List.of(root))).add(member);
-            }
-        }
-        for (var entry : groups.entrySet()) {
-            try {
-                layout = create(space, layout, entry.getValue(), layout.rule(entry.getKey()));
-            } catch (IllegalArgumentException ignored) {
-                // 增加组节点后超出关系深度上限，保留旧配置。
-            }
-        }
-        return layout;
     }
 
     public static HudLayout dissolve(HudSpace space, HudLayout layout, String group) {

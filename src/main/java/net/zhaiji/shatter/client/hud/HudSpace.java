@@ -53,8 +53,12 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
         return layout.transform(id, bounds, width, height);
     }
 
+    public HudBox source(HudLayout layout, String id) {
+        return layout.source(id, bounds);
+    }
+
     public HudBox box(HudLayout layout, String id) {
-        HudBox source = layout.source(id, bounds);
+        HudBox source = source(layout, id);
         return source == null ? null : source.transform(transform(layout, id));
     }
 

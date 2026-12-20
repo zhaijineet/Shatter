@@ -25,15 +25,6 @@ public class ShatterClientConfig {
                     4.0
             );
 
-    public static final ModConfigSpec.ConfigValue<List<? extends String>> HUD_LAYOUT = BUILDER
-            .comment("HUD layers: id|anchor|offsetX|offsetY|scale|locked|link|parent. Groups and members append their original anchor|offsetX|offsetY|scale. Hidden layers append |hidden.",
-                    "Custom group names: groupName|group ID|name.")
-            .defineListAllowEmpty("hudLayout", List.of(), () -> "minecraft:hotbar|NATIVE|0|0|1|false|NONE|", value -> value instanceof String);
-
-    public static final ModConfigSpec.BooleanValue HUD_SNAP = BUILDER
-            .comment("Snap to screen edges, centers and nearby HUD elements while dragging")
-            .define("hudSnap", true);
-
     public static final ModConfigSpec.DoubleValue GUI_SCALE = BUILDER
             .comment("GUI multiplier for screens without a matching rule or with a rule set to global")
             .defineInRange(

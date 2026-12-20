@@ -1,5 +1,6 @@
 package net.zhaiji.shatter.client.hud;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
@@ -16,6 +17,9 @@ public final class HudMeasurement {
     private final HudTransform transform;
     private final boolean measuring;
     private ScreenRectangle scissor;
+    private int scissorDepth;
+    private boolean pushingScissor;
+    private boolean onScreen;
     private double left = Double.POSITIVE_INFINITY;
     private double top = Double.POSITIVE_INFINITY;
     private double right = Double.NEGATIVE_INFINITY;
@@ -29,24 +33,27 @@ public final class HudMeasurement {
 
     @Nullable
     public static HudBox draw(GuiGraphics graphics, HudTransform transform, Runnable render) {
-        return apply(graphics, transform, render, true);
+        return apply(graphics, transform, render, true, false).bounds();
     }
 
     public static void transform(GuiGraphics graphics, HudTransform transform, Runnable render) {
         if (transform.identity()) {
             render.run();
         } else {
-            apply(graphics, transform, render, false);
+            apply(graphics, transform, render, false, false);
         }
     }
 
-    @Nullable
-    private static HudBox apply(GuiGraphics graphics, HudTransform transform, Runnable render, boolean measuring) {
+    static HudMeasurement apply(GuiGraphics graphics, HudTransform transform, Runnable render, boolean measuring, boolean element) {
         HudMeasurement previous = active;
         HudMeasurement measurement = new HudMeasurement(graphics, transform, measuring);
+        if (element && previous != null && previous.graphics == graphics) {
+            measurement.scissor = previous.scissor;
+        }
         PoseStack pose = graphics.pose();
         boolean transformed = !transform.identity();
-        if (transformed) {
+        PoseStack.Pose parent = element ? pose.last() : null;
+        if (transformed || element) {
             pose.pushPose();
         }
         try {
@@ -56,12 +63,39 @@ public final class HudMeasurement {
                 float scale = (float) transform.scale();
                 pose.last().pose().scaleLocal(scale, scale, 1).translateLocal((float) transform.offsetX(), (float) transform.offsetY(), 0);
             }
-            render.run();
-            return measuring ? measurement.bounds() : null;
+            if (element) {
+                drawElement(render);
+            } else {
+                render.run();
+            }
+            return measurement;
         } finally {
             active = previous;
-            if (transformed) {
+            if (element) {
+                // 子元素可能在多次压栈后中断，必须回到容器进入该元素前的栈顶。
+                while (!pose.clear() && pose.last() != parent) {
+                    pose.popPose();
+                }
+                while (measurement.scissorDepth-- > 0) {
+                    graphics.disableScissor();
+                }
+            } else if (transformed) {
                 pose.popPose();
+            }
+        }
+    }
+
+    private static void drawElement(Runnable render) {
+        float[] color = RenderSystem.getShaderColor();
+        float red = color[0];
+        float green = color[1];
+        float blue = color[2];
+        float alpha = color[3];
+        try {
+            render.run();
+        } finally {
+            if (color[0] != red || color[1] != green || color[2] != blue || color[3] != alpha) {
+                RenderSystem.setShaderColor(red, green, blue, alpha);
             }
         }
     }
@@ -90,10 +124,14 @@ public final class HudMeasurement {
     }
 
     public static ScreenRectangle transformScissor(GuiGraphics graphics, ScreenRectangle rectangle) {
-        if (active == null || active.graphics != graphics || active.transform.identity()) {
+        if (active == null || active.graphics != graphics) {
             return rectangle;
         }
+        active.pushingScissor = true;
         HudTransform transform = active.transform;
+        if (transform.identity()) {
+            return rectangle;
+        }
         int left = (int) Math.round(transform.horizontal(rectangle.left()));
         int top = (int) Math.round(transform.vertical(rectangle.top()));
         int right = (int) Math.round(transform.horizontal(rectangle.right()));
@@ -103,6 +141,8 @@ public final class HudMeasurement {
 
     public static void scissor(GuiGraphics graphics, @Nullable ScreenRectangle rectangle) {
         if (active != null && active.graphics == graphics) {
+            active.scissorDepth += active.pushingScissor ? 1 : -1;
+            active.pushingScissor = false;
             active.scissor = rectangle;
         }
     }
@@ -129,6 +169,8 @@ public final class HudMeasurement {
             bottom = Math.min(bottom, scissor.bottom());
         }
         if (left < right && top < bottom && Double.isFinite(left + top + right + bottom)) {
+            // 逐个图元判断可见性，不裁掉原始边界，也不把屏幕两侧的空隙算作绘制。
+            onScreen = onScreen || HudLayerBounds.onScreen(left, top, right, bottom, graphics.guiWidth(), graphics.guiHeight());
             this.left = Math.min(this.left, left);
             this.top = Math.min(this.top, top);
             this.right = Math.max(this.right, right);
@@ -136,8 +178,12 @@ public final class HudMeasurement {
         }
     }
 
+    boolean onScreen() {
+        return onScreen;
+    }
+
     @Nullable
-    private HudBox bounds() {
+    HudBox bounds() {
         if (left >= right || top >= bottom) {
             return null;
         }

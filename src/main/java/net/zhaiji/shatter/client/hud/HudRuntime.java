@@ -2,17 +2,12 @@ package net.zhaiji.shatter.client.hud;
 
 import net.minecraft.client.Minecraft;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
-import net.zhaiji.shatter.config.ShatterClientConfig;
 
 public final class HudRuntime {
-    private static volatile HudLayout saved = HudLayout.DEFAULT;
-
     private HudRuntime() {}
 
-    public static void reload() {
-        saved = ShatterClientConfig.SPEC.isLoaded()
-                ? HudLayout.read(ShatterClientConfig.HUD_LAYOUT.get(), ShatterClientConfig.HUD_SNAP.get())
-                : HudLayout.DEFAULT;
+    public static void bindingsChanged() {
+        HudProfiles.initialize();
     }
 
     public static HudLayout current() {
@@ -22,7 +17,7 @@ public final class HudRuntime {
                 return draft;
             }
         }
-        return saved;
+        return HudProfiles.current().layout();
     }
 
     public static boolean editing() {

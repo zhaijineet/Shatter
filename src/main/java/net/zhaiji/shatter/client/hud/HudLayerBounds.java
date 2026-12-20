@@ -10,6 +10,7 @@ final class HudLayerBounds {
     private HudBox history;
     private HudBox provided;
     private HudBox live;
+    private HudBox raw;
     private HudBox preview;
     private boolean trusted;
 
@@ -24,6 +25,7 @@ final class HudLayerBounds {
         provided = trusted ? authoritative : fallback != null ? fallback : preset;
         HudBox previous = useMeasurement ? live : provided;
         live = null;
+        raw = null;
         return previous != null ? previous : history;
     }
 
@@ -32,9 +34,26 @@ final class HudLayerBounds {
     }
 
     void measured(HudBox box) {
-        live = box;
-        history = box;
+        live = live == null ? box : live.union(box);
+        history = live;
         preview = null;
+    }
+
+    HudBox live() {
+        return live;
+    }
+
+    HudBox capture(HudBox box) {
+        raw = raw == null ? box : raw.union(box);
+        return raw;
+    }
+
+    static boolean onScreen(double left, double top, double right, double bottom, int width, int height) {
+        return left < width && top < height && right > 0 && bottom > 0;
+    }
+
+    boolean previewing() {
+        return preview != null;
     }
 
     HudBox source() {
@@ -53,9 +72,10 @@ final class HudLayerBounds {
     }
 
     Origin origin() {
+        if (trusted) return Origin.PROVIDED;
         if (live != null) return Origin.LIVE;
+        if (provided != null) return provided == preset ? Origin.PRESET : Origin.FALLBACK;
         if (preview != null) return Origin.PREVIEW;
-        if (provided != null) return Origin.PROVIDED;
         return history == null ? Origin.UNKNOWN : Origin.HISTORY;
     }
 }

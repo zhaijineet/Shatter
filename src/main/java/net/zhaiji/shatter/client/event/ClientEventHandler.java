@@ -13,9 +13,12 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.zhaiji.shatter.Shatter;
+import net.zhaiji.shatter.client.hud.HudCapture;
+import net.zhaiji.shatter.client.hud.HudProfiles;
 import net.zhaiji.shatter.client.key.KeyMappings;
 import net.zhaiji.shatter.client.scale.ScaleRules;
 import net.zhaiji.shatter.client.scale.ScaleRuntime;
+import net.zhaiji.shatter.client.screen.HudProfilesScreen;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
 import net.zhaiji.shatter.config.ShatterClientConfig;
 
@@ -38,8 +41,12 @@ public class ClientEventHandler {
     }
 
     public static void handlerClientTickEvent$Post(ClientTickEvent.Post event) {
-        if (refreshRequested && ShatterClientConfig.SPEC.isLoaded()) {
-            Minecraft minecraft = Minecraft.getInstance();
+        Minecraft minecraft = Minecraft.getInstance();
+        HudCapture.tick(minecraft);
+        if (!ShatterClientConfig.SPEC.isLoaded()) {
+            return;
+        }
+        if (HudProfiles.tick(minecraft, ScaleRuntime.editing(minecraft)) || refreshRequested) {
             ScaleRules.initializeHud(minecraft.options.guiScale().get());
             refresh(minecraft);
         }
@@ -86,6 +93,9 @@ public class ClientEventHandler {
             return false;
         }
         Screen screen = Minecraft.getInstance().screen;
+        if (screen instanceof HudProfilesScreen) {
+            return false;
+        }
         if (screen instanceof ScaleAdjustmentScreen editor) {
             editor.cancel();
             return true;
@@ -101,14 +111,14 @@ public class ClientEventHandler {
         if (screen == null || !ShatterClientConfig.SPEC.isLoaded() || !ShatterClientConfig.LOG_SCREEN_CLASS.get()) {
             return;
         }
-        String source = screen instanceof ScaleAdjustmentScreen ? "native" : ScaleRules.match(screen);
+        String source = screen instanceof ScaleAdjustmentScreen || screen instanceof HudProfilesScreen ? "native" : ScaleRules.match(screen);
         Shatter.LOGGER.info("Opening {} at {}x from {}", screen.getClass().getName(),
                 source.equals("native") ? 1.0 : ScaleRules.value(source), source);
     }
 
     public static void handlerScreenEvent$Init$Post(ScreenEvent.Init.Post event) {
         Screen screen = event.getScreen();
-        if (screen instanceof ScaleAdjustmentScreen || screen instanceof KeyBindsScreen
+        if (screen instanceof ScaleAdjustmentScreen || screen instanceof HudProfilesScreen || screen instanceof KeyBindsScreen
                 || !ShatterClientConfig.SPEC.isLoaded() || !ShatterClientConfig.SHOW_SCALE_BUTTON.get()) {
             return;
         }

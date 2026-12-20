@@ -5,6 +5,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.zhaiji.shatter.client.screen.HudProfilesScreen;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
 import net.zhaiji.shatter.config.ShatterClientConfig;
 import net.zhaiji.shatter.mixin.ClientHooksAccessor;
@@ -28,6 +29,23 @@ public final class ScaleRuntime {
 
     private static GuiMetrics metrics(Window window, double scale) {
         return new GuiMetrics(window.getWidth(), window.getHeight(), scale);
+    }
+
+    public static boolean editing(Minecraft minecraft) {
+        if (minecraft.screen == null) {
+            return false;
+        }
+        if (minecraft.screen instanceof ScaleAdjustmentScreen || minecraft.screen instanceof HudProfilesScreen) {
+            return true;
+        }
+        var layers = ClientHooksAccessor.shatter$getGuiLayers();
+        for (int index = layers.size() - 1; index >= 0; index--) {
+            Screen layer = layers.get(index);
+            if (layer instanceof ScaleAdjustmentScreen || layer instanceof HudProfilesScreen) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Nullable
@@ -73,7 +91,7 @@ public final class ScaleRuntime {
     public static GuiMetrics screen(Minecraft minecraft, @Nullable Screen screen) {
         Window window = minecraft.getWindow();
         double base = nativeScale(window);
-        if (screen instanceof ScaleAdjustmentScreen) {
+        if (screen instanceof ScaleAdjustmentScreen || screen instanceof HudProfilesScreen) {
             return metrics(window, Math.min(base, window.calculateScale(0, false)));
         }
         if (screen == null || !ShatterClientConfig.SPEC.isLoaded()) {

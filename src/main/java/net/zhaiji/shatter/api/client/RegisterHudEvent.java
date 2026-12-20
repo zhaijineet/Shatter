@@ -8,8 +8,10 @@ import net.neoforged.fml.event.IModBusEvent;
 import org.jetbrains.annotations.ApiStatus;
 
 import javax.annotation.Nullable;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -33,6 +35,8 @@ public final class RegisterHudEvent extends Event implements IModBusEvent {
     private final Map<ResourceLocation, Function<Context, HudBounds>> fallbacks = new HashMap<>();
     private final Map<ResourceLocation, Consumer<PreviewContext>> previews = new HashMap<>();
     private final Set<ResourceLocation> internal = new HashSet<>();
+    private final Set<ResourceLocation> containers = new HashSet<>();
+    private final Map<ResourceLocation, ResourceLocation> elements = new LinkedHashMap<>();
     private final Consumer<String> warning;
     private boolean closed;
 
@@ -82,6 +86,27 @@ public final class RegisterHudEvent extends Event implements IModBusEvent {
     }
 
     /**
+     * 将已注册的命名图层声明为纯容器；容器自身不参与编辑、布局变换或捕捉。
+     */
+    public void registerContainer(ResourceLocation layer) {
+        if (closed || layer == null || !containers.add(layer)) {
+            warning.accept("Invalid or duplicate HUD container: " + layer);
+        }
+    }
+
+    /**
+     * 在纯容器下登记独立的可编辑元素，用{@link HudElements#render}包裹对应绘制。
+     * 元素ID必须全局唯一且不能与真实图层重名，边界、示例和跟随可直接按元素ID注册。
+     */
+    public void registerElement(ResourceLocation container, ResourceLocation element) {
+        if (container == null || container.equals(element)) {
+            warning.accept("Invalid HUD element: " + element + " in " + container);
+            return;
+        }
+        register(elements, element, container, "element");
+    }
+
+    /**
      * 声明仅用于内部计算、不参与编辑的辅助图层。
      */
     public void registerInternal(ResourceLocation layer) {
@@ -99,11 +124,13 @@ public final class RegisterHudEvent extends Event implements IModBusEvent {
     @ApiStatus.Internal
     public record Registrations(Map<ResourceLocation, Binding> bindings, Map<ResourceLocation, Function<Context, HudBounds>> bounds,
                                 Map<ResourceLocation, Function<Context, HudBounds>> fallbacks,
-                                Map<ResourceLocation, Consumer<PreviewContext>> previews, Set<ResourceLocation> internal) {}
+                                Map<ResourceLocation, Consumer<PreviewContext>> previews, Set<ResourceLocation> internal,
+                                Set<ResourceLocation> containers, Map<ResourceLocation, ResourceLocation> elements) {}
 
     @ApiStatus.Internal
     public Registrations finish() {
         closed = true;
-        return new Registrations(Map.copyOf(bindings), Map.copyOf(bounds), Map.copyOf(fallbacks), Map.copyOf(previews), Set.copyOf(internal));
+        return new Registrations(Map.copyOf(bindings), Map.copyOf(bounds), Map.copyOf(fallbacks), Map.copyOf(previews),
+                Set.copyOf(internal), Set.copyOf(containers), Collections.unmodifiableMap(new LinkedHashMap<>(elements)));
     }
 }

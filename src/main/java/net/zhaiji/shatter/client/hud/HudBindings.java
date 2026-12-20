@@ -33,7 +33,7 @@ final class HudBindings {
         Set<String> groups = new HashSet<>();
         if (available != null) {
             this.rules.forEach((id, rule) -> {
-                if (rule.link() == Link.GROUP && available.contains(id) && HudLayout.isGroup(rule.parent())) {
+                if (rule.link() == Link.GROUP && available.contains(id)) {
                     groups.add(rule.parent());
                 }
             });
@@ -46,6 +46,9 @@ final class HudBindings {
         for (var entry : this.rules.entrySet()) {
             String id = entry.getKey();
             HudRule rule = entry.getValue();
+            if (rule.link() == Link.GROUP && (HudLayout.isGroup(id) || !HudLayout.isGroup(rule.parent()))) {
+                throw new IllegalArgumentException("Invalid HUD group member: " + id);
+            }
             if (depth(id) > MAX_DEPTH) {
                 throw new IllegalArgumentException("Cyclic or excessively deep HUD dependency: " + id);
             }

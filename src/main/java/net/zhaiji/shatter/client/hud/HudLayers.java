@@ -8,6 +8,7 @@ import net.neoforged.neoforge.client.gui.GuiLayerManager;
 import net.zhaiji.shatter.api.client.RegisterHudEvent.Context;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
 
+import javax.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,12 +20,21 @@ import java.util.Map;
 import java.util.Set;
 
 public final class HudLayers {
-    public enum Origin { LIVE, PREVIEW, PROVIDED, HISTORY, UNKNOWN }
+    public enum Origin { LIVE, PREVIEW, PROVIDED, FALLBACK, PRESET, HISTORY, UNKNOWN }
 
-    private record Layer(String id, HudLayerBounds bounds, boolean hidden, boolean provider) {}
-    private record Plan(HudLayout layout, boolean editing, Map<ResourceLocation, Layer> layers, List<Layer> tracked,
+    private record Layer(String id, HudLayerBounds bounds, boolean hidden, boolean provider, ResourceLocation container) {}
+    private record Plan(HudLayout layout, boolean inspecting, Map<ResourceLocation, Layer> layers, List<Layer> tracked,
                         boolean providers, Map<String, HudTransform> transforms) {}
-    private record Frame(GuiGraphics graphics, Plan plan) {}
+    private static final class Frame {
+        final GuiGraphics graphics;
+        final Plan plan;
+        ResourceLocation container;
+
+        Frame(GuiGraphics graphics, Plan plan) {
+            this.graphics = graphics;
+            this.plan = plan;
+        }
+    }
 
     private static final Map<ResourceLocation, String> NAMES = new LinkedHashMap<>();
     private static final Map<String, HudLayerBounds> STATES = new HashMap<>();
@@ -39,6 +49,7 @@ public final class HudLayers {
     private static WeakReference<ClientLevel> level = new WeakReference<>(null);
     private static int width;
     private static int height;
+    private static double scale;
     private static HudExtensions extensions;
     private static Plan plan;
     private static Frame frame;
@@ -51,11 +62,12 @@ public final class HudLayers {
         for (var layer : layers) {
             NAMES.put(layer.name(), layer.name().toString());
         }
-        ids = List.copyOf(NAMES.values());
-        reset();
         if (extensions == null) {
             extensions = new HudExtensions();
         }
+        extensions.collectElements(NAMES);
+        ids = List.copyOf(NAMES.values());
+        reset();
         extensions.install(NAMES);
     }
 
@@ -86,8 +98,23 @@ public final class HudLayers {
         return ids.contains(id) && !internal(id) && !MASKS.contains(id) && !FULL_SCREEN.contains(id);
     }
 
-    public static boolean visible(String id) {
+    @Nullable
+    public static String container(String id) {
+        ResourceLocation container = extensions == null ? null : extensions.container(id);
+        return container == null ? null : container.toString();
+    }
+
+    public static boolean displayed(String id) {
         return VISIBLE.contains(id);
+    }
+
+    public static boolean visible(String id) {
+        return displayed(id);
+    }
+
+    public static boolean previewing(String id) {
+        HudLayerBounds state = STATES.get(id);
+        return state != null && state.previewing();
     }
 
     public static Origin origin(String id) {
@@ -99,22 +126,22 @@ public final class HudLayers {
         return VIEW;
     }
 
-    private static Plan plan(HudLayout layout, boolean editing) {
-        if (plan == null || plan.layout() != layout || plan.editing() != editing) {
+    private static Plan plan(HudLayout layout, boolean inspecting) {
+        if (plan == null || plan.layout() != layout || plan.inspecting() != inspecting) {
             Map<ResourceLocation, Layer> layers = new LinkedHashMap<>();
             List<Layer> tracked = new ArrayList<>();
             NAMES.forEach((name, id) -> {
-                boolean measure = editing || layout.requiresBounds(id);
+                boolean measure = inspecting || layout.requiresBounds(id);
                 boolean hidden = layout.hidden(id);
                 if (editable(id) && (measure || hidden || !layout.rule(id).equals(HudRule.DEFAULT))) {
-                    Layer layer = new Layer(id, measure ? STATES.get(id) : null, hidden, extensions.hasBounds(id));
+                    Layer layer = new Layer(id, measure ? STATES.get(id) : null, hidden, extensions.hasBounds(id), extensions.container(id));
                     layers.put(name, layer);
                     if (measure) {
                         tracked.add(layer);
                     }
                 }
             });
-            plan = new Plan(layout, editing, Map.copyOf(layers), List.copyOf(tracked), tracked.stream().anyMatch(Layer::provider), new HashMap<>());
+            plan = new Plan(layout, inspecting, Map.copyOf(layers), List.copyOf(tracked), tracked.stream().anyMatch(Layer::provider), new HashMap<>());
         }
         return plan;
     }
@@ -123,7 +150,11 @@ public final class HudLayers {
         HudLayout layout = HudRuntime.current();
         boolean editing = HudRuntime.editing();
         VISIBLE.clear();
-        if (!editing && !layout.active()) {
+        if (HudCapture.active()) {
+            HudCapture.tick(Minecraft.getInstance());
+        }
+        boolean inspecting = editing || HudCapture.active();
+        if (!inspecting && !layout.active()) {
             clearPreviews(List.of());
             render.run();
             return;
@@ -133,10 +164,13 @@ public final class HudLayers {
             layout = HudRuntime.current();
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (width != graphics.guiWidth() || height != graphics.guiHeight() || level.get() != minecraft.level) {
+        double currentScale = minecraft.getWindow().getGuiScale();
+        if (width != graphics.guiWidth() || height != graphics.guiHeight() || scale != currentScale || level.get() != minecraft.level) {
             reset();
+            HudCapture.invalidateBounds();
             width = graphics.guiWidth();
             height = graphics.guiHeight();
+            scale = currentScale;
             level = new WeakReference<>(minecraft.level);
             VanillaHudBounds.seed(BOUNDS, width, height);
             BOUNDS.keySet().retainAll(ids);
@@ -145,7 +179,7 @@ public final class HudLayers {
             }
         }
         clearPreviews(editing && minecraft.screen instanceof ScaleAdjustmentScreen editor ? editor.hudPreviews() : List.of());
-        Plan current = plan(layout, editing);
+        Plan current = plan(layout, inspecting);
         Frame previous = frame;
         frame = new Frame(graphics, current);
         try {
@@ -197,20 +231,27 @@ public final class HudLayers {
                 publish(layer.id(), layer.bounds().source());
             }
         }
+        // 先完整发布上帧的示例范围，避免预览跟随关系依赖选择顺序。
         for (String id : previews) {
-            if (!editable(id) || visible(id)) {
-                continue;
-            }
-            HudLayerBounds state = STATES.get(id);
-            HudBox sample = null;
-            if (!current.layout().hidden(id)) {
-                // 仅用上次示例范围反算预览变换，不用它作为真实图层的缩放支点或历史。
+            if (editable(id) && STATES.get(id).live() == null) {
+                HudLayerBounds state = STATES.get(id);
+                if (current.layout().hidden(id)) {
+                    state.preview(null);
+                }
                 publish(id, state.previewSource());
-                HudTransform transform = current.layout().transform(id, BOUNDS, width, height);
-                sample = extensions.preview(id, graphics, transform, state.source());
             }
-            state.preview(sample);
-            publish(id, state.previewSource());
+        }
+        for (String id : previews) {
+            if (editable(id) && STATES.get(id).live() == null && !current.layout().hidden(id)) {
+                HudLayerBounds state = STATES.get(id);
+                HudTransform transform = current.layout().transform(id, BOUNDS, width, height);
+                state.preview(extensions.preview(id, graphics, transform, state.source()));
+            }
+        }
+        for (String id : previews) {
+            if (editable(id) && STATES.get(id).live() == null) {
+                publish(id, STATES.get(id).previewSource());
+            }
         }
     }
 
@@ -223,15 +264,52 @@ public final class HudLayers {
     }
 
     public static boolean active(GuiGraphics graphics) {
-        return frame != null && frame.graphics() == graphics;
+        return frame != null && frame.graphics == graphics;
     }
 
     public static void render(ResourceLocation name, Runnable render) {
-        Layer layer = frame.plan().layers().get(name);
-        if (layer == null) {
+        Layer layer = frame.plan.layers().get(name);
+        if (layer != null) {
+            render(layer, render);
+        } else if (extensions.isContainer(name)) {
+            frame.container = name;
+            try {
+                HudMeasurement.apply(frame.graphics, HudTransform.IDENTITY, render, false, false);
+            } finally {
+                frame.container = null;
+            }
+        } else {
             render.run();
-        } else if (layer.hidden()) {
-            HudMeasurement.hide(frame.graphics(), () -> draw(layer, render));
+        }
+    }
+
+    public static void renderElement(ResourceLocation element, GuiGraphics graphics, Runnable render) {
+        if (frame == null && graphics != null) {
+            HudMeasurement.apply(graphics, HudTransform.IDENTITY, render, false, true);
+            return;
+        }
+        if (!active(graphics) || frame.container == null || element == null) {
+            render.run();
+            return;
+        }
+        Layer layer = frame.plan.layers().get(element);
+        ResourceLocation container = frame.container;
+        // 只有容器直接调用的声明元素才可变换，避免嵌套调用重复应用父级变换。
+        frame.container = null;
+        try {
+            if (layer != null && container.equals(layer.container())) {
+                render(layer, render);
+            } else {
+                HudMeasurement.apply(graphics, HudTransform.IDENTITY, render, false, true);
+            }
+        } finally {
+            frame.container = container;
+        }
+    }
+
+    private static void render(Layer layer, Runnable render) {
+        if (layer.hidden()) {
+            HudMeasurement.hide(frame.graphics, () -> draw(layer, render));
         } else {
             draw(layer, render);
         }
@@ -239,14 +317,16 @@ public final class HudLayers {
 
     private static void draw(Layer layer, Runnable render) {
         String id = layer.id();
-        Plan current = frame.plan();
+        Plan current = frame.plan;
         HudTransform transform = current.layout().transform(id, BOUNDS, width, height, current.transforms());
         HudLayerBounds state = layer.bounds();
-        if (state == null || !current.editing() && state.trusted()) {
-            HudMeasurement.transform(frame.graphics(), transform, render);
+        boolean measuring = state != null && (current.inspecting() || !state.trusted());
+        if (!measuring && layer.container() == null) {
+            HudMeasurement.transform(frame.graphics, transform, render);
             return;
         }
-        HudBox measured = HudMeasurement.draw(frame.graphics(), transform, render);
+        HudMeasurement measurement = HudMeasurement.apply(frame.graphics, transform, render, measuring, layer.container() != null);
+        HudBox measured = measuring ? measurement.bounds() : null;
         if (measured == null) {
             return;
         }
@@ -262,7 +342,15 @@ public final class HudLayers {
             return;
         }
         if (!layer.hidden()) {
-            VISIBLE.add(id);
+            if (measurement.onScreen()) {
+                VISIBLE.add(id);
+            }
+            if (HudCapture.active()) {
+                HudBox raw = state.capture(measured);
+                if (displayed(id)) {
+                    HudCapture.record(id, raw);
+                }
+            }
         }
         state.measured(VanillaHudBounds.stabilize(id, measured, width, height));
     }

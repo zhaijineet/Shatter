@@ -27,6 +27,7 @@ import java.util.function.Function;
 final class HudExtensions {
     private final RegisterHudEvent.Registrations registrations;
     private final Set<String> internal = new HashSet<>();
+    private final Map<String, ResourceLocation> containers = new HashMap<>();
     private final Map<String, Function<Context, HudBounds>> bounds = new HashMap<>();
     private final Map<String, Function<Context, HudBounds>> fallbacks = new HashMap<>();
     private final Map<String, Consumer<PreviewContext>> previews = new HashMap<>();
@@ -41,6 +42,37 @@ final class HudExtensions {
         registrations.bounds().forEach((layer, provider) -> bounds.put(layer.toString(), provider));
         registrations.fallbacks().forEach((layer, provider) -> fallbacks.put(layer.toString(), provider));
         registrations.previews().forEach((layer, renderer) -> previews.put(layer.toString(), renderer));
+    }
+
+    void collectElements(Map<ResourceLocation, String> names) {
+        containers.clear();
+        Set<ResourceLocation> layers = Set.copyOf(names.keySet());
+        for (ResourceLocation container : registrations.containers()) {
+            if (!layers.contains(container) || registrations.internal().contains(container)) {
+                Shatter.LOGGER.warn("Ignoring unavailable or internal HUD container: {}", container);
+            } else {
+                names.remove(container);
+            }
+        }
+        registrations.elements().forEach((element, container) -> {
+            String id = element.toString();
+            if (!registrations.containers().contains(container) || !layers.contains(container) || registrations.internal().contains(container)
+                    || layers.contains(element) || registrations.containers().contains(element) || internal(id) || HudLayout.isGroup(id)) {
+                Shatter.LOGGER.warn("Ignoring unavailable or conflicting HUD element: {} in {}", element, container);
+                return;
+            }
+            names.put(element, id);
+            containers.put(id, container);
+        });
+    }
+
+    @Nullable
+    ResourceLocation container(String id) {
+        return containers.get(id);
+    }
+
+    boolean isContainer(ResourceLocation name) {
+        return registrations.containers().contains(name);
     }
 
     void install(Map<ResourceLocation, String> names) {
@@ -63,7 +95,7 @@ final class HudExtensions {
             defaults.keySet().removeAll(rejected);
         }
         HudRule.installDefaults(defaults, names.values().stream().filter(HudLayers::editable).toList());
-        HudRuntime.reload();
+        HudRuntime.bindingsChanged();
     }
 
     boolean internal(String id) {
@@ -71,7 +103,7 @@ final class HudExtensions {
     }
 
     boolean known(String id) {
-        return HudRule.initial(id).link() != Link.NONE || hasBounds(id) || previews.containsKey(id);
+        return containers.containsKey(id) || HudRule.initial(id).link() != Link.NONE || hasBounds(id) || previews.containsKey(id);
     }
 
     boolean hasBounds(String id) {

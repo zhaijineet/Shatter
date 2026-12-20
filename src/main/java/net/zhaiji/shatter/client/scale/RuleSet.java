@@ -33,9 +33,7 @@ final class RuleSet {
     }
 
     List<String> targets(ScreenIdentity screen) {
-        return screen.candidates().stream()
-                .filter(key -> screen.targets().contains(key) || overrides.containsKey(key))
-                .toList();
+        return screen.targets();
     }
 
     static List<String> edit(List<? extends String> entries, String key, Double multiplier) {

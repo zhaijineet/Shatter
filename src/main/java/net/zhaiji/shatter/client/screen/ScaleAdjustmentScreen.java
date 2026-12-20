@@ -14,7 +14,9 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudLayout;
+import net.zhaiji.shatter.client.hud.HudProfiles;
 import net.zhaiji.shatter.client.hud.HudRuntime;
 import net.zhaiji.shatter.client.key.HudModifiers;
 import net.zhaiji.shatter.client.key.KeyMappings;
@@ -267,6 +269,36 @@ public final class ScaleAdjustmentScreen extends Screen {
     @Nullable
     public HudLayout hudLayout() {
         return this.editor == null ? null : this.editor.layout();
+    }
+
+    boolean scaleChanged() {
+        return draft.changed();
+    }
+
+    void leaveForTools(boolean save, int captureSeconds) {
+        if (minecraft.screen != this || parent != null || !editingLayout) {
+            return;
+        }
+        if (save && (!editor.currentProfile() || !ScaleRules.save(draft, editor.changed() ? editor.layout() : null))) {
+            editor.showMessage("save_failed");
+            return;
+        }
+        cancelInteraction();
+        if (captureSeconds >= 0) {
+            minecraft.setScreen(null);
+            if (minecraft.screen == null && minecraft.level != null) {
+                HudCapture.start(captureSeconds);
+            }
+        } else {
+            minecraft.setScreen(new HudProfilesScreen(layoutScreen(), () -> minecraft.setScreen(layoutScreen())));
+        }
+    }
+
+    private ScaleAdjustmentScreen layoutScreen() {
+        var screen = new ScaleAdjustmentScreen(null, minecraft.options.guiScale().get());
+        screen.editor = new HudEditor(HudProfiles.current().layout(), screen::leaveLayout);
+        screen.editingLayout = true;
+        return screen;
     }
 
     private void leaveLayout() {
@@ -537,7 +569,10 @@ public final class ScaleAdjustmentScreen extends Screen {
             return;
         }
         if (this.draft.changed() && ShatterClientConfig.SPEC.isLoaded()) {
-            ScaleRules.save(this.draft);
+            if (!ScaleRules.save(this.draft)) {
+                this.heading = HudPanel.text("save_failed");
+                return;
+            }
             if (this.draft.guiSizeChanged()) {
                 this.minecraft.options.guiScale().set(this.draft.size(false));
                 this.minecraft.options.save();

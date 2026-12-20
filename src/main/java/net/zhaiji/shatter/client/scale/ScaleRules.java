@@ -5,8 +5,9 @@ import net.minecraft.client.gui.screens.Screen;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforgespi.language.IModFileInfo;
+import net.zhaiji.shatter.Shatter;
 import net.zhaiji.shatter.client.hud.HudLayout;
-import net.zhaiji.shatter.client.hud.HudRuntime;
+import net.zhaiji.shatter.client.hud.HudProfiles;
 import net.zhaiji.shatter.config.ShatterClientConfig;
 
 import javax.annotation.Nullable;
@@ -14,6 +15,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public final class ScaleRules {
     private static final ClassValue<ScreenIdentity> SCREENS = new ClassValue<>() {
@@ -29,7 +31,6 @@ public final class ScaleRules {
 
     public static void reload() {
         rules = new RuleSet(ShatterClientConfig.SPEC.isLoaded() ? ShatterClientConfig.SCREEN_SCALES.get() : List.of());
-        HudRuntime.reload();
     }
 
     public static void initializeHud(int vanillaOption) {
@@ -47,7 +48,8 @@ public final class ScaleRules {
     }
 
     public static double hudMultiplier() {
-        return multiplier(ShatterClientConfig.IN_GAME_SCALE);
+        Double override = HudProfiles.current().multiplier();
+        return override == null ? multiplier(ShatterClientConfig.IN_GAME_SCALE) : override;
     }
 
     public static double screenMultiplier(Screen screen) {
@@ -84,27 +86,37 @@ public final class ScaleRules {
         return inherited.equals(key) ? 1.0 : value(current, inherited);
     }
 
-    public static void save(ScaleDraft draft) {
-        save(draft.changes(), draft.hudSizeChanged() ? draft.size(true) : -1);
+    public static boolean save(ScaleDraft draft) {
+        return save(draft, null);
     }
 
-    public static boolean saveLayout(HudLayout layout) {
+    public static boolean save(ScaleDraft draft, @Nullable HudLayout layout) {
         if (!ShatterClientConfig.SPEC.isLoaded()) {
             return false;
         }
-        List<String> entries = layout.entries();
-        boolean changed = !entries.equals(ShatterClientConfig.HUD_LAYOUT.get());
-        if (changed) {
-            ShatterClientConfig.HUD_LAYOUT.set(entries);
+        var current = HudProfiles.current();
+        Map<String, ScaleValue> changes = new LinkedHashMap<>(draft.changes());
+        Double multiplier = current.multiplier();
+        if (multiplier != null && changes.containsKey("hud")) {
+            changes.remove("hud");
+            multiplier = draft.value("hud");
         }
-        if (layout.snapping() != ShatterClientConfig.HUD_SNAP.get()) {
-            ShatterClientConfig.HUD_SNAP.set(layout.snapping());
-            changed = true;
+        boolean writeProfile = layout != null || !Objects.equals(multiplier, current.multiplier());
+        if (writeProfile && !HudProfiles.saveCurrent(layout == null ? current.layout() : layout, multiplier)) {
+            return false;
         }
-        if (changed) {
-            ShatterClientConfig.SPEC.save();
+        if (!save(changes, draft.hudSizeChanged() ? draft.size(true) : -1)) {
+            if (writeProfile && current.id().equals(HudProfiles.current().id())
+                    && !HudProfiles.saveCurrent(current.layout(), current.multiplier())) {
+                Shatter.LOGGER.error("Failed to roll back HUD profile {} after scale save failed", current.id());
+            }
+            return false;
         }
         return true;
+    }
+
+    public static boolean saveLayout(HudLayout layout) {
+        return ShatterClientConfig.SPEC.isLoaded() && HudProfiles.saveLayout(layout);
     }
 
     public static void save(String key, Double multiplier) {
@@ -113,11 +125,32 @@ public final class ScaleRules {
         }
     }
 
-    private static void save(Map<String, ScaleValue> changes, int newHudSize) {
-        if (!ShatterClientConfig.SPEC.isLoaded() || changes.isEmpty() && newHudSize < 0) {
-            return;
+    private static boolean save(Map<String, ScaleValue> changes, int newHudSize) {
+        if (!ShatterClientConfig.SPEC.isLoaded()) {
+            return false;
         }
-        Map<String, ScaleValue> overrides = new LinkedHashMap<>(changes);
+        if (changes.isEmpty() && newHudSize < 0) {
+            return true;
+        }
+        double previousGui = ShatterClientConfig.GUI_SCALE.get();
+        double previousHud = ShatterClientConfig.IN_GAME_SCALE.get();
+        int previousSize = hudSize();
+        var previousEntries = ShatterClientConfig.SCREEN_SCALES.get();
+        try {
+            apply(new LinkedHashMap<>(changes), newHudSize);
+            return true;
+        } catch (RuntimeException failure) {
+            Shatter.LOGGER.error("Could not save scale configuration", failure);
+            ShatterClientConfig.GUI_SCALE.set(previousGui);
+            ShatterClientConfig.IN_GAME_SCALE.set(previousHud);
+            ShatterClientConfig.HUD_SIZE.set(previousSize);
+            ShatterClientConfig.SCREEN_SCALES.set(previousEntries);
+            reload();
+            return false;
+        }
+    }
+
+    private static void apply(Map<String, ScaleValue> overrides, int newHudSize) {
         boolean changed = applyGlobal(overrides, "gui", ShatterClientConfig.GUI_SCALE);
         changed |= applyGlobal(overrides, "hud", ShatterClientConfig.IN_GAME_SCALE);
         if (!overrides.isEmpty()) {

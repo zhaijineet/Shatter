@@ -14,11 +14,14 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.fml.ModList;
 import net.zhaiji.shatter.Shatter;
+import net.zhaiji.shatter.client.hud.HudBox;
+import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudLayers;
 import net.zhaiji.shatter.client.hud.HudLayout;
 import net.zhaiji.shatter.client.hud.HudRule;
 import net.zhaiji.shatter.client.hud.HudRule.Link;
 import net.zhaiji.shatter.client.hud.HudSearch;
+import net.zhaiji.shatter.client.hud.HudTree;
 import net.zhaiji.shatter.client.key.KeyMappings;
 
 import java.util.ArrayList;
@@ -33,6 +36,7 @@ import java.util.function.Predicate;
 import static net.zhaiji.shatter.client.screen.HudPanel.text;
 
 final class HudPanelList extends AbstractWidget {
+    enum View { MOD, RELATION, CAPTURE }
     private enum Target { ROW, EXPAND, EYE, UNLOCK }
     private static final int TOP = 56;
     private static final int ROW_HEIGHT = 18;
@@ -48,7 +52,8 @@ final class HudPanelList extends AbstractWidget {
     private static final ResourceLocation TRACK = ResourceLocation.withDefaultNamespace("widget/scroller_background");
     private final Minecraft minecraft = Minecraft.getInstance();
     private final HudEditor editor;
-    private final Set<String> collapsed = new HashSet<>();
+    private final Map<View, Set<String>> folds = Map.of(View.MOD, new HashSet<>(), View.RELATION, new HashSet<>(), View.CAPTURE, new HashSet<>());
+    private View view = View.MOD;
     private final Set<String> checked = new LinkedHashSet<>();
     private final Map<String, Boolean> visibilityChanges = new LinkedHashMap<>();
     private final Map<String, String> nameChanges = new LinkedHashMap<>();
@@ -76,7 +81,23 @@ final class HudPanelList extends AbstractWidget {
         this.editor = editor;
     }
 
+    View view() {
+        return this.view;
+    }
+
+    void view(View view) {
+        this.view = view;
+        this.first = 0;
+        this.cursor = 0;
+        this.refresh();
+    }
+
+    private Set<String> collapsed() {
+        return this.folds.get(this.view);
+    }
+
     void open(Link targetMode, boolean followers) {
+        this.view = View.MOD;
         this.targetMode = targetMode;
         this.followers = followers;
         this.query = "";
@@ -102,10 +123,10 @@ final class HudPanelList extends AbstractWidget {
     void discardChangedGroups(HudLayout previous, HudLayout current) {
         // 组合编号会复用，不能等到下一帧或确认时才判断组合是否仍然存在。
         Predicate<String> changed = id -> HudLayout.isGroup(id) && !previous.members(id).equals(current.members(id));
-        this.checked.removeIf(changed);
+        HudTree.restoreSelection(this.checked, previous, current, this.editor.editingGroup(), this.editor::editable);
         this.visibilityChanges.keySet().removeIf(changed);
         this.nameChanges.keySet().removeIf(changed);
-        this.collapsed.removeIf(changed);
+        this.folds.values().forEach(folded -> folded.removeIf(changed));
     }
 
     void init(int left, int width, int footer) {
@@ -223,6 +244,10 @@ final class HudPanelList extends AbstractWidget {
         if (this.targetMode != Link.NONE) {
             return this.editor.relativeTargets(this.targetMode);
         }
+        if (this.view == View.CAPTURE) {
+            List<String> captured = HudCapture.ids();
+            return this.advanced ? captured : captured.stream().filter(this.editor::editable).toList();
+        }
         if (this.advanced || this.editor.editingGroup()) {
             return this.editor.ids();
         }
@@ -237,8 +262,45 @@ final class HudPanelList extends AbstractWidget {
     private void refresh() {
         this.cancelInteraction();
         this.ids = this.available();
-        this.checked.retainAll(this.ids);
+        this.checked.removeIf(id -> !this.editor.editable(id));
         this.rows.clear();
+        if (this.view == View.RELATION) {
+            this.addRelations();
+        } else {
+            this.addElements();
+        }
+        this.first = Math.min(this.first, this.maximum());
+        this.cursor = Math.clamp(this.cursor, this.first, this.first + this.capacity - 1);
+        this.active = !this.rows.isEmpty();
+        if (this.cursor >= this.rows.size() || !this.selectable(this.rows.get(this.cursor))) {
+            this.cursor = this.first;
+            this.seek(1, this.first);
+        }
+    }
+
+    private void addRelations() {
+        HudLayout layout = this.editor.layout();
+        List<HudTree.Row> tree = HudTree.rows(layout, this.ids, HudLayers::container, this.editor::available,
+                id -> this.search.empty() || this.matches(id, HudPanel.name(id, this.groupName(id))),
+                this.search.empty() ? this.collapsed() : Set.of());
+        for (HudTree.Row entry : tree) {
+            String id = entry.id();
+            Component name = HudPanel.name(id, this.groupName(id));
+            HudRule rule = layout.rule(id);
+            Component label = switch (entry.kind()) {
+                case MISSING -> text("tree_missing", id).copy().withStyle(ChatFormatting.RED);
+                case CONTAINER -> text("tree_container", name);
+                case ELEMENT -> switch (rule.link()) {
+                    case GROUP -> text("tree_member", name);
+                    case FOLLOW, FULL -> HudPanel.follower(name, rule);
+                    case NONE -> name;
+                };
+            };
+            this.rows.add(new Row(entry.key(), label, entry.kind() != HudTree.Kind.ELEMENT, entry.depth(), entry.branch()));
+        }
+    }
+
+    private void addElements() {
         Map<String, List<Row>> mods = new LinkedHashMap<>();
         for (String id : this.ids) {
             Component name = HudPanel.name(id, this.groupName(id));
@@ -255,26 +317,30 @@ final class HudPanelList extends AbstractWidget {
             }
         }
         mods.forEach((namespace, members) -> {
-            boolean collapsed = this.search.empty() && this.collapsed.contains(namespace);
+            boolean collapsed = this.search.empty() && this.collapsed().contains(namespace);
             this.rows.add(new Row(namespace, Component.literal(mod(namespace) + " (" + members.size() + ")"), true));
             if (!collapsed) {
                 this.rows.addAll(members);
             }
         });
-        this.first = Math.min(this.first, this.maximum());
-        this.cursor = Math.clamp(this.cursor, this.first, this.first + this.capacity - 1);
-        this.active = !this.rows.isEmpty();
-        if (this.cursor >= this.rows.size() || !this.selectable(this.rows.get(this.cursor))) {
-            this.cursor = this.first;
-            this.seek(1, this.first);
+    }
+
+    private Component label(Row row) {
+        if (this.view != View.CAPTURE || row.group) {
+            return row.label;
         }
+        HudBox box = HudCapture.bounds(row.id);
+        String size = box == null ? "—" : Math.round(box.width()) + "×" + Math.round(box.height());
+        String state = this.hidden(row.id) || this.hiddenByParent(row.id) ? "state.hidden"
+                : HudLayers.displayed(row.id) ? "state.live" : HudLayers.previewing(row.id) ? "state.preview" : "state.absent";
+        return row.label.copy().append("  " + size + "  ").append(text(state));
     }
 
     private void addGroup(String id, Component name, boolean matches) {
         if (matches) {
             this.rows.add(new Row(id, name, false));
         }
-        if (this.search.empty() && this.collapsed.contains(id)) {
+        if (this.search.empty() && this.collapsed().contains(id)) {
             return;
         }
         for (String member : this.editor.layout().members(id)) {
@@ -284,7 +350,7 @@ final class HudPanelList extends AbstractWidget {
             Component label = HudPanel.name(member, "");
             if (this.matches(member, label)) {
                 Component context = matches ? label : name.copy().append(" › ").append(label);
-                this.rows.add(new Row(member, context, false, id));
+                this.rows.add(new Row(member, context, false, 1, false));
             }
         }
     }
@@ -345,7 +411,14 @@ final class HudPanelList extends AbstractWidget {
     }
 
     private boolean expandable(Row row) {
-        return this.selectingElements() && this.search.empty() && (row.group || HudLayout.isGroup(row.id));
+        return this.selectingElements() && this.search.empty() && row.branch;
+    }
+
+    private int indent(Row row) {
+        if (this.view == View.RELATION) {
+            return Math.min(row.depth * ListArrow.COLUMN_WIDTH, this.width / 3);
+        }
+        return row.depth * 18;
     }
 
     private boolean expand(boolean expanded) {
@@ -356,15 +429,15 @@ final class HudPanelList extends AbstractWidget {
         if (!this.expandable(row)) {
             return false;
         }
-        if (this.collapsed.contains(row.id) == expanded) {
+        if (this.collapsed().contains(row.id) == expanded) {
             this.toggleExpanded(row);
         }
         return true;
     }
 
     private void toggleExpanded(Row row) {
-        if (!this.collapsed.add(row.id)) {
-            this.collapsed.remove(row.id);
+        if (!this.collapsed().add(row.id)) {
+            this.collapsed().remove(row.id);
         }
         this.refresh();
     }
@@ -373,7 +446,8 @@ final class HudPanelList extends AbstractWidget {
         if (row == null || row.group || !this.selectingElements() || !this.editor.editable(row.id)) {
             return Target.ROW;
         }
-        if (this.expandable(row) && mouseX < this.getX() + 16) {
+        int arrow = this.getX() + this.indent(row);
+        if (this.expandable(row) && mouseX >= arrow && mouseX < arrow + 4 + ListArrow.COLUMN_WIDTH) {
             return Target.EXPAND;
         }
         int eye = this.getRight() - SCROLLBAR_WIDTH - EYE_WIDTH;
@@ -406,12 +480,13 @@ final class HudPanelList extends AbstractWidget {
             this.tooltipTime = Util.getMillis() + 450;
         }
         if (this.rows.isEmpty()) {
-            graphics.drawCenteredString(this.minecraft.font, text("empty"), left + this.width / 2, TOP + 8, 0xAAAAAA);
+            String empty = this.view == View.CAPTURE && this.search.empty() ? "capture_empty" : "empty";
+            graphics.drawCenteredString(this.minecraft.font, text(empty), left + this.width / 2, TOP + 8, 0xAAAAAA);
         }
         for (int index = this.first; index < Math.min(this.rows.size(), this.first + this.capacity); index++) {
             Row row = this.rows.get(index);
             int top = TOP + (index - this.first) * ROW_HEIGHT;
-            boolean selected = !row.group && this.checked.contains(row.selection());
+            boolean selected = !row.group && this.checked.contains(this.editor.target(row.id));
             boolean editable = !row.group && this.selectable(row);
             boolean locked = editable && this.editor.locked(row.id);
             if (selected) {
@@ -423,12 +498,12 @@ final class HudPanelList extends AbstractWidget {
             if (this.isFocused() && this.cursor == index) {
                 graphics.renderOutline(left, top, this.width - SCROLLBAR_WIDTH, ROW_HEIGHT - 1, 0xFFFFFFFF);
             }
-            int start = left + 4;
+            int start = left + 4 + this.indent(row);
             if (this.expandable(row)) {
-                ListArrow.draw(graphics, start, top, ROW_HEIGHT, !this.collapsed.contains(row.id));
+                ListArrow.draw(graphics, start, top, ROW_HEIGHT, !this.collapsed().contains(row.id));
+            }
+            if (this.expandable(row) || this.view == View.RELATION) {
                 start += ListArrow.COLUMN_WIDTH;
-            } else if (!row.parent.isEmpty()) {
-                start += 18;
             }
             int end = right - SCROLLBAR_WIDTH - 3;
             if (editable && this.selectingElements()) {
@@ -444,7 +519,7 @@ final class HudPanelList extends AbstractWidget {
                 end -= this.minecraft.font.width(marker) + 3;
                 graphics.drawString(this.minecraft.font, marker, end + 3, top + 4, 0xAAAAAA);
             }
-            AbstractWidget.renderScrollingString(graphics, this.minecraft.font, row.label, start, start, top, end, top + ROW_HEIGHT, color);
+            AbstractWidget.renderScrollingString(graphics, this.minecraft.font, this.label(row), start, start, top, end, top + ROW_HEIGHT, color);
         }
         if (this.maximum() > 0) {
             int thumb = this.thumbHeight();
@@ -512,7 +587,7 @@ final class HudPanelList extends AbstractWidget {
             }
             row = this.rows.get(this.cursor);
         }
-        Component label = row.label;
+        Component label = this.label(row);
         if (!row.group && this.editor.locked(row.id)) {
             label = text("locked", label);
         }
@@ -520,7 +595,7 @@ final class HudPanelList extends AbstractWidget {
         if (this.followers) {
             narration.add(NarratedElementType.USAGE, text("followers_hint"));
         } else if (this.expandable(row)) {
-            narration.add(NarratedElementType.USAGE, ScaleLabels.text(this.collapsed.contains(row.id) ? "expand" : "collapse"));
+            narration.add(NarratedElementType.USAGE, ScaleLabels.text(this.collapsed().contains(row.id) ? "expand" : "collapse"));
         }
     }
 
@@ -588,9 +663,15 @@ final class HudPanelList extends AbstractWidget {
             return this.editor.follow(row.id, this.targetMode);
         } else if (lock && !this.editor.editingGroup()) {
             this.editor.toggleLock(row.id);
+        } else if (this.view == View.CAPTURE) {
+            this.checked.clear();
+            this.checked.add(this.editor.target(row.id));
+            this.apply();
+            return true;
         } else {
-            if (!this.checked.add(row.selection())) {
-                this.checked.remove(row.selection());
+            String selection = this.editor.target(row.id);
+            if (!this.checked.add(selection)) {
+                this.checked.remove(selection);
             }
             if (!this.search.empty()) {
                 this.refresh();
@@ -605,13 +686,9 @@ final class HudPanelList extends AbstractWidget {
         this.hovered = null;
     }
 
-    private record Row(String id, Component label, boolean group, String parent) {
+    private record Row(String id, Component label, boolean group, int depth, boolean branch) {
         Row(String id, Component label, boolean group) {
-            this(id, label, group, "");
-        }
-
-        String selection() {
-            return parent.isEmpty() ? id : parent;
+            this(id, label, group, 0, group || HudLayout.isGroup(id));
         }
     }
 }

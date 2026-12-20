@@ -18,13 +18,14 @@ public final class HudLayerBoundsTests {
         check(state.source() == null && state.origin() == Origin.UNKNOWN);
         check(state.prepare(right, left) == right && state.trusted());
         state.measured(icon);
-        check(state.origin() == Origin.LIVE && state.source() == right);
+        check(state.origin() == Origin.PROVIDED && state.source() == right && state.live() == icon);
         check(state.prepare(left, null) == left);
         check(state.origin() == Origin.PROVIDED && state.source() == left);
         state.preview(icon);
-        check(state.origin() == Origin.PREVIEW && state.previewSource() == left);
+        check(state.origin() == Origin.PROVIDED && state.previewSource() == left && state.previewing());
         state.preview(null);
         state.prepare(null, right);
+        check(!state.previewing() && state.origin() == Origin.FALLBACK && state.live() == null);
         state.measured(icon);
         check(state.source() == icon && !state.trusted());
         check(state.prepare(null, left) == icon && state.source() == left);
@@ -36,8 +37,21 @@ public final class HudLayerBoundsTests {
         check(state.origin() == Origin.LIVE && state.previewSource() == right);
         HudLayerBounds vanilla = new HudLayerBounds(left);
         check(vanilla.prepare(right, null) == right);
-        check(vanilla.prepare(null, null) == left && vanilla.origin() == Origin.PROVIDED);
-        System.out.println("Shatter: HUD live, authoritative, fallback, history and isolated preview bounds passed");
+        check(vanilla.prepare(null, null) == left && vanilla.origin() == Origin.PRESET);
+        vanilla.preview(right);
+        check(vanilla.previewing() && vanilla.origin() == Origin.PRESET && vanilla.previewSource() == left);
+        vanilla.measured(icon);
+        vanilla.measured(right);
+        check(!vanilla.previewing() && vanilla.live().equals(icon.union(right)) && vanilla.origin() == Origin.LIVE);
+        check(!HudLayerBounds.onScreen(-5, 2, 0, 3, 100, 100));
+        check(!HudLayerBounds.onScreen(100, 2, 104, 3, 100, 100));
+        check(!HudLayerBounds.onScreen(5, -4, 8, 0, 100, 100));
+        check(!HudLayerBounds.onScreen(5, 100, 8, 103, 100, 100));
+        check(HudLayerBounds.onScreen(-5, -2, 1, 1, 100, 100));
+        check(vanilla.capture(left) == left && vanilla.capture(right).equals(left.union(right)));
+        vanilla.prepare(null, null);
+        check(vanilla.capture(right) == right && vanilla.origin() == Origin.PRESET);
+        System.out.println("Shatter: HUD live, authoritative, fallback, history, screen intersection and isolated preview bounds passed");
     }
 
     private static void check(boolean condition) {

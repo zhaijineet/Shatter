@@ -4,9 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-record ScreenIdentity(List<String> targets, List<String> candidates, String fallback) {
-    static final ScreenIdentity HUD = new ScreenIdentity(List.of("hud"), List.of("hud"), "hud");
-    static final ScreenIdentity GUI = new ScreenIdentity(List.of("gui"), List.of("gui"), "gui");
+record ScreenIdentity(List<String> targets, String fallback) {
+    static final ScreenIdentity HUD = new ScreenIdentity(List.of("hud"), "hud");
+    static final ScreenIdentity GUI = new ScreenIdentity(List.of("gui"), "gui");
 
     static boolean global(String key) {
         return "gui".equals(key) || "hud".equals(key);
@@ -18,14 +18,14 @@ record ScreenIdentity(List<String> targets, List<String> candidates, String fall
             if (global(after)) {
                 return after;
             }
-            start = candidates.indexOf(after) + 1;
+            start = targets.indexOf(after) + 1;
             if (start == 0) {
                 return fallback;
             }
         }
         if (!values.isEmpty()) {
-            for (int index = start; index < candidates.size(); index++) {
-                String key = candidates.get(index);
+            for (int index = start; index < targets.size(); index++) {
+                String key = targets.get(index);
                 if (values.containsKey(key)) {
                     return key;
                 }
@@ -42,7 +42,6 @@ record ScreenIdentity(List<String> targets, List<String> candidates, String fall
             }
         }
 
-        int classCount = targets.size();
         String packageName = screenClass.getPackageName();
         for (int end = packageName.length(); end > 0; end = packageName.lastIndexOf('.', end - 1)) {
             targets.add("package:" + packageName.substring(0, end));
@@ -52,14 +51,6 @@ record ScreenIdentity(List<String> targets, List<String> candidates, String fall
         }
         String fallback = chat ? "hud" : "gui";
         targets.add(fallback);
-        // 旧版允许手写Screen以上的父类规则，保留匹配但不在编辑器中推荐Object。
-        List<String> candidates = new ArrayList<>(targets.subList(0, classCount));
-        for (Class<?> current = baseClass.getSuperclass(); current != null; current = current.getSuperclass()) {
-            if (RuleSet.validKey(current.getName())) {
-                candidates.add(current.getName());
-            }
-        }
-        candidates.addAll(targets.subList(classCount, targets.size()));
-        return new ScreenIdentity(List.copyOf(targets), List.copyOf(candidates), fallback);
+        return new ScreenIdentity(List.copyOf(targets), fallback);
     }
 }

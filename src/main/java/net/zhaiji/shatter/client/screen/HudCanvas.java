@@ -334,6 +334,16 @@ final class HudCanvas {
         }
     }
 
+    private static boolean linkedToSelection(HudLayout layout, String id, List<String> selection) {
+        for (int index = 0; index < selection.size(); index++) {
+            String target = selection.get(index);
+            if (layout.follows(id, target) || layout.follows(target, id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void render(GuiGraphics graphics, int mouseX, int mouseY, HudPanel panel) {
         HudSpace space = editor.space();
         HudLayout layout = editor.layout();
@@ -352,7 +362,7 @@ final class HudCanvas {
                 continue;
             }
             boolean selected = editor.selected(id);
-            boolean linked = !selected && selection.stream().anyMatch(target -> layout.follows(id, target) || layout.follows(target, id));
+            boolean linked = !selected && linkedToSelection(layout, id, selection);
             boolean visible = editor.visible(id);
             if (!visible && !selected && !linked) {
                 continue;

@@ -1,0 +1,254 @@
+package net.zhaiji.shatter.client.hud;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import net.zhaiji.shatter.client.hud.HudConditions.Rule;
+
+import java.io.IOException;
+import java.io.StringReader;
+import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+final class HudProfileFiles {
+    private static final int MAX_BYTES = 1 << 20;
+    private static final Gson JSON = new Gson();
+    private final Path directory;
+    private final Path index;
+    private final Path share;
+
+    HudProfileFiles(Path directory) {
+        this.directory = directory;
+        index = directory.resolve("index.json");
+        share = directory.resolve("share.json");
+    }
+
+    record Index(int version, List<String> profiles, String defaultId, String pinnedId, List<Rule> rules, int debounce) {
+        Index {
+            profiles = List.copyOf(profiles);
+            rules = List.copyOf(rules);
+            if (version != 1 || profiles.isEmpty() || profiles.size() > 64 || rules.size() > 128 || debounce < 0 || debounce > 200) {
+                throw new IllegalArgumentException("Invalid HUD profile index");
+            }
+            profiles.forEach(HudProfile::checkId);
+            Set<String> ids = new HashSet<>(profiles);
+            if (ids.size() != profiles.size() || !ids.contains(defaultId) || pinnedId != null && !ids.contains(pinnedId)
+                    || rules.stream().anyMatch(rule -> !ids.contains(rule.profileId()))) {
+                throw new IllegalArgumentException("Invalid HUD profile reference");
+            }
+        }
+    }
+
+    Index loadIndex() throws IOException {
+        Files.createDirectories(directory);
+        if (Files.notExists(index, LinkOption.NOFOLLOW_LINKS)) {
+            try (var files = Files.newDirectoryStream(directory, "*.json")) {
+                for (Path file : files) {
+                    if (!file.equals(share)) {
+                        throw new IOException("HUD profile index missing in " + directory);
+                    }
+                }
+            }
+            return null;
+        }
+        try {
+            JsonObject object = parse(read(index));
+            Index loaded = JSON.fromJson(object, Index.class);
+            if (!JSON.toJsonTree(loaded).equals(object)) {
+                throw new IllegalArgumentException("Invalid HUD profile index fields");
+            }
+            return loaded;
+        } catch (RuntimeException failure) {
+            throw new IOException("Invalid HUD profile index: " + index, failure);
+        }
+    }
+
+    HudProfile load(String id) throws IOException {
+        return decode(id, read(path(id)));
+    }
+
+    void saveIndex(Index previous, Index updated) {
+        try {
+            if (previous == null ? !Files.notExists(index, LinkOption.NOFOLLOW_LINKS) : !previous.equals(loadIndex())) {
+                throw new IllegalStateException("HUD profile index changed on disk");
+            }
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot verify HUD profile index", failure);
+        }
+        write(index, JSON.toJson(updated));
+    }
+
+    void verify(HudProfile profile) {
+        try {
+            if (!profile.equals(load(profile.id()))) {
+                throw new IllegalStateException("HUD profile changed on disk");
+            }
+        } catch (IOException | RuntimeException failure) {
+            throw new IllegalStateException("Cannot verify HUD profile", failure);
+        }
+    }
+
+    void save(HudProfile profile) {
+        write(path(profile.id()), encode(profile));
+    }
+
+    void discard(String id) {
+        try {
+            Files.deleteIfExists(path(id));
+        } catch (IOException | SecurityException failure) {
+            System.getLogger(HudProfileFiles.class.getName()).log(System.Logger.Level.WARNING,
+                    "Could not remove unreferenced HUD profile " + id, failure);
+        }
+    }
+
+    String importFile() {
+        try {
+            return read(share);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot read HUD share file", failure);
+        }
+    }
+
+    void exportFile(String json) {
+        write(share, json);
+    }
+
+    private Path path(String id) {
+        HudProfile.checkId(id);
+        return directory.resolve(id + ".json");
+    }
+
+    static String encode(HudProfile profile) {
+        JsonObject object = new JsonObject();
+        object.addProperty("version", 1);
+        object.addProperty("name", profile.name());
+        object.add("layout", HudLayoutJson.write(profile.layout()));
+        if (profile.multiplier() != null) {
+            object.addProperty("multiplier", profile.multiplier());
+        }
+        String json = object.toString();
+        checkSize(json);
+        return json;
+    }
+
+    static HudProfile decode(String id, String json) {
+        JsonObject object = parse(json);
+        if (!(object.get("version") instanceof JsonPrimitive version) || !version.isNumber() || !version.getAsString().equals("1")
+                || !(object.get("name") instanceof JsonPrimitive name) || !name.isString()
+                || !(object.get("layout") instanceof JsonObject layout)
+                || object.size() != (object.has("multiplier") ? 4 : 3)) {
+            throw new IllegalArgumentException("Invalid HUD profile fields");
+        }
+        Double multiplier = null;
+        if (object.has("multiplier")) {
+            if (!(object.get("multiplier") instanceof JsonPrimitive number) || !number.isNumber()) {
+                throw new IllegalArgumentException("Invalid HUD profile multiplier");
+            }
+            multiplier = number.getAsDouble();
+        }
+        return new HudProfile(id, name.getAsString(), HudLayoutJson.read(layout), multiplier);
+    }
+
+    private static String read(Path path) throws IOException {
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Expected a HUD profile file: " + path);
+        }
+        try (var input = Files.newInputStream(path)) {
+            byte[] bytes = input.readNBytes(MAX_BYTES + 1);
+            if (bytes.length > MAX_BYTES) {
+                throw new IOException("HUD profile too large: " + path);
+            }
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        }
+    }
+
+    private static void write(Path path, String json) {
+        checkSize(json);
+        try {
+            Path temporary = Files.createTempFile(path.getParent(), ".hud-", ".tmp");
+            try {
+                Files.writeString(temporary, json);
+                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException | RuntimeException failure) {
+                Files.deleteIfExists(temporary);
+                throw failure;
+            }
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot save HUD profile: " + path, failure);
+        }
+    }
+
+    private static void checkSize(String json) {
+        if (json == null || json.length() > MAX_BYTES || json.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
+            throw new IllegalArgumentException("Invalid HUD profile size");
+        }
+    }
+
+    private static JsonObject parse(String json) {
+        checkSize(json);
+        try (JsonReader reader = new JsonReader(new StringReader(json))) {
+            if (readValue(reader, 0) instanceof JsonObject object && reader.peek() == JsonToken.END_DOCUMENT) {
+                return object;
+            }
+            throw new IllegalArgumentException("Expected one JSON object");
+        } catch (IOException failure) {
+            throw new IllegalArgumentException("Invalid HUD JSON", failure);
+        }
+    }
+
+    // JsonParser默认允许重复字段和宽松语法，不能在校验前悄悄丢弃同名字段。
+    private static JsonElement readValue(JsonReader reader, int depth) throws IOException {
+        if (depth > 16) {
+            throw new IllegalArgumentException("HUD JSON too deep");
+        }
+        return switch (reader.peek()) {
+            case BEGIN_OBJECT -> {
+                reader.beginObject();
+                JsonObject object = new JsonObject();
+                while (reader.hasNext()) {
+                    String name = reader.nextName();
+                    if (object.size() >= 32 || object.has(name)) {
+                        throw new IllegalArgumentException("Too many or duplicate HUD JSON fields");
+                    }
+                    object.add(name, readValue(reader, depth + 1));
+                }
+                reader.endObject();
+                yield object;
+            }
+            case BEGIN_ARRAY -> {
+                reader.beginArray();
+                JsonArray array = new JsonArray();
+                while (reader.hasNext()) {
+                    if (array.size() >= 4096) {
+                        throw new IllegalArgumentException("Too many HUD JSON entries");
+                    }
+                    array.add(readValue(reader, depth + 1));
+                }
+                reader.endArray();
+                yield array;
+            }
+            case NUMBER -> {
+                String value = reader.nextString();
+                if (value.length() > 64 || !Double.isFinite(Double.parseDouble(value))) {
+                    throw new IllegalArgumentException("Invalid HUD number");
+                }
+                yield new JsonPrimitive(new BigDecimal(value));
+            }
+            case BOOLEAN -> new JsonPrimitive(reader.nextBoolean());
+            case STRING -> new JsonPrimitive(reader.nextString());
+            default -> throw new IllegalArgumentException("Unexpected HUD JSON token");
+        };
+    }
+}
