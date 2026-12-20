@@ -155,6 +155,11 @@ final class HudPanel {
         });
     }
 
+    void historyRestored(HudLayout previous) {
+        list.discardChangedGroups(previous, editor.layout());
+        refresh();
+    }
+
     private void refresh() {
         if (!editor.editingInput() && (layout != editor.layout() || !selection.equals(editor.selection()) || !group.equals(editor.groupId()))) {
             rebuild();

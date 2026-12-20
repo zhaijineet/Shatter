@@ -30,7 +30,16 @@ public final class ScaleRegression {
             }
         }
         GuiMetrics title = new GuiMetrics(1920, 1080, 3 * 1.2);
-        check(title.width() == 534);
+        check(title.width() == 534 && title.height() == 300);
+        for (int size = 1; size <= 9; size++) {
+            for (int percent = 25; percent <= 400; percent++) {
+                GuiMetrics metrics = new GuiMetrics(3840, 2160, size * (percent / 100.0));
+                check(metrics.width() == Math.ceilDiv(3840 * 100, size * percent));
+                check(metrics.height() == Math.ceilDiv(2160 * 100, size * percent));
+            }
+        }
+        check(new GuiMetrics(1080, 1920, 3 * 1.2).width() == 300);
+        check(new GuiMetrics(1080, 1920, 3.6 - 1.0E-10).width() == 301);
         check(GuiMetrics.cursor(0, 1320, title.projectionWidth(), 1920) == 366);
         check(GuiMetrics.cursor(0, 1322, title.projectionWidth(), 1920) == 367);
         check(GuiMetrics.cursor(0, 660, title.projectionWidth(), 960) == 366);

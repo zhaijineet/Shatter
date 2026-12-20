@@ -241,8 +241,22 @@ final class HudEditor {
         return positionRule().offsetY();
     }
 
+    private double primaryScale() {
+        return positionRule().scale() * space().unit(layout());
+    }
+
     int percent() {
-        return (int) Math.round(positionRule().scale() * space().unit(layout()) * 100 / (relative() ? relativeBase : 1));
+        return (int) Math.round(primaryScale() * 100 / (relative() ? relativeBase : 1));
+    }
+
+    private void normalizeRelativeBase() {
+        if (relative()) {
+            // 角柄和历史记录不受相对滑条范围限制，越界后不能让下一格滚轮反向跳回边界。
+            double scale = primaryScale();
+            if (scale < relativeBase * 0.25 || scale > relativeBase * 4) {
+                relativeBase = scale;
+            }
+        }
     }
 
     boolean relative() {
@@ -343,7 +357,8 @@ final class HudEditor {
                 rule = new HudRule(Anchor.NATIVE, original.offsetX(), original.offsetY(), rule.scale(), rule.locked(), rule.link(), rule.parent());
             }
             if (size) {
-                double scale = Math.clamp(original.scale() * space.unit(current), 0.25, 4.0) / space.unit(current);
+                double unit = space.unit(current);
+                double scale = Math.clamp(original.scale(), 0.25 / unit, 4.0 / unit);
                 for (String member : current.members(id)) {
                     double local = current.rule(member).scale();
                     scale = Math.clamp(scale, 0.25 / local, 4.0 / local);
@@ -638,6 +653,7 @@ final class HudEditor {
         }
         if (button == 0 && canvas.busy()) {
             canvas.finish(mouseX, mouseY);
+            normalizeRelativeBase();
             return true;
         }
         return panel.mouseReleased(mouseX, mouseY, button);
@@ -701,6 +717,7 @@ final class HudEditor {
     }
 
     private void restore(boolean redo) {
+        HudLayout previousLayout = history.current();
         List<String> previous = movable();
         if (redo) {
             history.redo();
@@ -712,7 +729,10 @@ final class HudEditor {
         boolean different = roots.stream().map(id -> layout().rule(id).scale()).distinct().count() > 1;
         if (!previous.equals(roots) || different != relative()) {
             selectionChanged();
+        } else {
+            normalizeRelativeBase();
         }
+        panel.historyRestored(previousLayout);
     }
 
     private static int direction(KeyMapping negative, KeyMapping positive, InputConstants.Key key, int modifiers) {

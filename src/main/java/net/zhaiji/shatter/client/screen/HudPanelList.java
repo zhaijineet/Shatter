@@ -25,6 +25,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import static net.zhaiji.shatter.client.screen.HudPanel.text;
 
@@ -87,6 +88,15 @@ final class HudPanelList extends AbstractWidget {
         this.checked.clear();
         this.visibilityChanges.clear();
         this.nameChanges.clear();
+    }
+
+    void discardChangedGroups(HudLayout previous, HudLayout current) {
+        // 组合编号会复用，不能等到下一帧或确认时才判断组合是否仍然存在。
+        Predicate<String> changed = id -> HudLayout.isGroup(id) && !previous.members(id).equals(current.members(id));
+        this.checked.removeIf(changed);
+        this.visibilityChanges.keySet().removeIf(changed);
+        this.nameChanges.keySet().removeIf(changed);
+        this.collapsed.removeIf(changed);
     }
 
     void init(int left, int width, int footer) {

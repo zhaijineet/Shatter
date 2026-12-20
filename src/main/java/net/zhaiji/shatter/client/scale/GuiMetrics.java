@@ -18,11 +18,18 @@ public record GuiMetrics(int framebufferWidth, int framebufferHeight, double sca
     }
 
     public double projectionWidth() {
-        return framebufferWidth / scale;
+        return projection(framebufferWidth);
     }
 
     public double projectionHeight() {
-        return framebufferHeight / scale;
+        return projection(framebufferHeight);
+    }
+
+    private double projection(int pixels) {
+        double size = pixels / scale;
+        double nearest = Math.rint(size);
+        // 倍率相乘后再做除法，恰好整除的尺寸可能多出几个浮点末位。
+        return Math.abs(size - nearest) <= 2 * Math.ulp(size) ? nearest : size;
     }
 
     public static int cursor(int original, double position, double logicalSize, int windowSize) {

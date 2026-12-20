@@ -173,11 +173,16 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
             return layout;
         }
         Map<String, HudRule> changes = new LinkedHashMap<>();
+        double unit = unit(layout);
         for (String id : roots) {
             HudRule rule = layout.rule(id);
             double scaled = rule.scale() * factor;
-            // 逆向调回100%时消除乘除误差，否则默认元素仍会留下布局记录。
-            changes.put(id, rule.scale(Math.abs(scaled - 1) < 1.0E-12 ? 1 : scaled));
+            // 只消除整数百分比附近的乘除误差；组内显示的是乘上组合倍率后的值。
+            double rounded = Math.rint(scaled * 100) / 100;
+            if (Math.abs(scaled - rounded) >= 1.0E-12 && unit != 1) {
+                rounded = Math.rint(scaled * unit * 100) / 100 / unit;
+            }
+            changes.put(id, rule.scale(Math.abs(scaled - rounded) < 1.0E-12 ? rounded : scaled));
         }
         HudLayout resized = apply(layout, changes);
         if (resized == layout || range == null || corner == null && roots.size() == 1) {

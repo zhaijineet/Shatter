@@ -32,6 +32,7 @@ public final class HudLayoutTests {
         resets();
         corners();
         slider();
+        percentRoundTrips();
         edgeRecovery();
         history();
         snapping();
@@ -481,6 +482,33 @@ public final class HudLayoutTests {
         HudLayout group = SPACE.link(clipped, selection, FOOD, Link.GROUP);
         check(!SPACE.outside(clipped, List.of(FOOD)));
         check(SPACE.outside(group, List.of(group.root(FOOD))));
+    }
+
+    private static void percentRoundTrips() {
+        List<String> selection = List.of(FOOD, HEALTH);
+        HudLayout grouped = SPACE.link(HudLayout.DEFAULT, selection, FOOD, Link.GROUP);
+        String group = grouped.root(FOOD);
+        HudLayout scaled = SPACE.resizeToPercent(grouped, List.of(group), 145);
+        HudSpace inside = new HudSpace(SPACE.bounds(), SPACE.width(), SPACE.height(), group);
+        for (int step : List.of(1, 5)) {
+            for (int percent = 25; percent <= 400 - step; percent++) {
+                checkRoundTrip(SPACE, HudLayout.DEFAULT, List.of(FOOD), percent, step);
+                checkRoundTrip(SPACE, HudLayout.DEFAULT, selection, percent, step);
+                checkRoundTrip(inside, scaled, List.of(FOOD), percent, step);
+            }
+        }
+        HudLayout precise = SPACE.resize(HudLayout.DEFAULT, List.of(FOOD), 1.250001);
+        check(precise.rule(FOOD).scale() == 1.250001);
+    }
+
+    private static void checkRoundTrip(HudSpace space, HudLayout initial, List<String> selection, int percent, int step) {
+        HudLayout saved = space.resizeToPercent(initial, selection, percent);
+        HudLayout changed = space.resizeToPercent(saved, selection, percent + step);
+        check(!changed.equals(saved));
+        HudLayout restored = space.resizeToPercent(changed, selection, percent);
+        if (!restored.equals(saved)) {
+            throw new AssertionError("Round trip at " + percent + "% with step " + step + ": " + saved.entries() + " -> " + restored.entries());
+        }
     }
 
     private static void edgeRecovery() {
