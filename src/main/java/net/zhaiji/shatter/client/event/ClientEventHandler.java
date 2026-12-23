@@ -22,9 +22,14 @@ import net.zhaiji.shatter.client.scale.ScaleRuntime;
 import net.zhaiji.shatter.client.screen.HudProfilesScreen;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
 import net.zhaiji.shatter.config.ShatterClientConfig;
+import net.zhaiji.shatter.mixin.GuiAccessor;
+
+import javax.annotation.Nullable;
 
 public class ClientEventHandler {
     private static volatile boolean refreshRequested = true;
+    @Nullable
+    private static Component profileMessage;
 
     public static void handlerModConfigEvent$Loading(ModConfigEvent.Loading event) {
         reload(event);
@@ -157,11 +162,23 @@ public class ClientEventHandler {
             HudProfiles.use(target);
             HudTransition.switched(previous);
             Component name = HudProfilesScreen.name(HudProfiles.current());
-            minecraft.player.displayClientMessage(Component.translatable("shatter.scale.hud_profile", name), true);
+            profileMessage = Component.translatable("shatter.scale.hud_profile", name);
+            minecraft.player.displayClientMessage(profileMessage, true);
         } catch (IllegalArgumentException | IllegalStateException failure) {
             minecraft.player.displayClientMessage(Component.translatable("shatter.scale.switch_failed"), true);
         }
         return true;
+    }
+
+    public static void clearProfileMessage() {
+        if (profileMessage == null) {
+            return;
+        }
+        GuiAccessor gui = (GuiAccessor) Minecraft.getInstance().gui;
+        if (gui.shatter$getOverlayMessage() == profileMessage) {
+            gui.shatter$setOverlayMessageTime(0);
+        }
+        profileMessage = null;
     }
 
     public static void handlerScreenEvent$Opening(ScreenEvent.Opening event) {

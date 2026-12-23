@@ -14,6 +14,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.zhaiji.shatter.client.event.ClientEventHandler;
 import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudLayout;
 import net.zhaiji.shatter.client.hud.HudProfile;
@@ -481,7 +482,11 @@ public final class ScaleAdjustmentScreen extends Screen {
 
     void syncProfile() {
         int size = this.draft.size(true);
-        this.profile = HudProfiles.current();
+        HudProfile current = HudProfiles.current();
+        if (!this.profile.id().equals(current.id())) {
+            ClientEventHandler.clearProfileMessage();
+        }
+        this.profile = current;
         this.draft = this.profileDrafts.computeIfAbsent(this.profile.id(), id ->
                 ScaleRules.hudDraft(this.draft.size(false), this.originalHudSize, this.profile.multiplier()));
         this.draft.syncHudSize(size);
