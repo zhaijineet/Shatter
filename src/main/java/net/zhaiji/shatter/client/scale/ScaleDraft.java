@@ -19,7 +19,7 @@ public final class ScaleDraft {
     private final Map<String, ScaleValue> values;
     private final Map<String, Double> remembered = new HashMap<>();
     private final int originalGuiSize;
-    private final int originalHudSize;
+    private int originalHudSize;
     private int guiSize;
     private int hudSize;
     private final EditHistory history = new EditHistory();
@@ -134,11 +134,37 @@ public final class ScaleDraft {
             return;
         }
         if (hud) {
-            history.record(null, hudSize, () -> hudSize, previous -> hudSize = previous);
+            history.record(null, hudSizeOverride(), this::hudSizeOverride, this::restoreHudSize);
             hudSize = size;
         } else {
             history.record(null, guiSize, () -> guiSize, previous -> guiSize = previous);
             guiSize = size;
+        }
+    }
+
+    // -1表示沿用尺寸基准；捕捉期间选项变更后，撤销也应回到新基准。
+    public int hudSizeOverride() {
+        return hudSizeChanged() ? hudSize : -1;
+    }
+
+    private void restoreHudSize(int override) {
+        hudSize = override < 0 ? originalHudSize : override;
+    }
+
+    public void resumeHudSize(int baseline, int override) {
+        if (screen == ScreenIdentity.HUD) {
+            originalHudSize = baseline;
+            restoreHudSize(override);
+        }
+    }
+
+    public void acceptHudMultiplier(double multiplier) {
+        if (screen == ScreenIdentity.HUD) {
+            ScaleValue saved = new ScaleValue(multiplier);
+            endDrag(false);
+            original.put("hud", saved);
+            values.put("hud", saved);
+            history.forgetTarget("hud");
         }
     }
 

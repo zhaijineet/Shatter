@@ -390,6 +390,40 @@ public final class RuleTests {
         first.syncHudSize(3);
         first.undo();
         expect(false, first.changed());
+
+        first.setSize(true, 4);
+        first.set("hud", 1.6);
+        first.set("hud", 1.7);
+        first.undo();
+        first.acceptHudMultiplier(1.8);
+        first.redo();
+        expect(1.8, first.value("hud"));
+        expect(false, first.changed("hud"));
+        first.undo();
+        expect(3, first.size(true));
+        expect(false, first.changed());
+        first.redo();
+        expect(4, first.size(true));
+        expect(1.8, first.value("hud"));
+
+        // 捕捉期间设置页改了全局尺寸。显式草稿保留，未改动时跟随新设置。
+        first.resumeHudSize(2, first.hudSizeOverride());
+        expect(4, first.size(true));
+        first.undo();
+        expect(2, first.size(true));
+        expect(false, first.changed());
+        int inherited = first.hudSizeOverride();
+        first.resumeHudSize(1, inherited);
+        second.resumeHudSize(1, inherited);
+        expect(1, first.size(true));
+        expect(1, second.size(true));
+        expect(false, second.changed());
+        first.setSize(true, 0);
+        first.undo();
+        first.acceptHudMultiplier(1.9);
+        first.redo();
+        expect(0, first.hudSizeOverride());
+        expect(1.9, first.value("hud"));
     }
 
     private static void globalSessions() {

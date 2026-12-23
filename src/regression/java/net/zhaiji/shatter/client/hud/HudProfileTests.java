@@ -193,11 +193,28 @@ public final class HudProfileTests {
         HudProfiles.delete(group.id());
     }
 
+    private static boolean supportsHardLinks(Path directory) throws IOException {
+        Path link = directory.resolve("probe.link");
+        try {
+            Files.createLink(link, directory.resolve("index.json"));
+        } catch (IOException | UnsupportedOperationException unsupported) {
+            return false;
+        }
+        Files.delete(link);
+        return true;
+    }
+
     private static void shareFile(Path directory, String first, String second) throws IOException {
         Path share = directory.resolve("share.json");
         reject(() -> HudProfiles.exportFile("{}", false));
         check(Files.notExists(share));
-        check(HudProfiles.exportFile(first, false) && HudProfiles.importFile().equals(first));
+        boolean links = supportsHardLinks(directory);
+        check(HudProfiles.exportFile(first, false) == links);
+        if (!links) {
+            check(Files.notExists(share));
+            check(HudProfiles.exportFile(first, true));
+        }
+        check(HudProfiles.importFile().equals(first));
         check(!HudProfiles.exportFile(second, false) && HudProfiles.importFile().equals(first));
         reject(() -> HudProfiles.exportFile("{}", true));
         check(HudProfiles.importFile().equals(first));
@@ -212,8 +229,14 @@ public final class HudProfileTests {
         HudProfileFiles competitor = new HudProfileFiles(directory);
         var competing = CompletableFuture.supplyAsync(() -> competitor.exportFile(second, false));
         boolean created = HudProfiles.exportFile(first, false);
-        check(created != competing.join());
-        check(HudProfiles.importFile().equals(created ? first : second));
+        boolean otherCreated = competing.join();
+        if (links) {
+            check(created != otherCreated);
+            check(HudProfiles.importFile().equals(created ? first : second));
+        } else {
+            check(!created && !otherCreated && Files.notExists(share));
+            check(HudProfiles.exportFile(second, true) && HudProfiles.importFile().equals(second));
+        }
         try (var temporary = Files.newDirectoryStream(directory, ".hud-*.tmp")) {
             check(!temporary.iterator().hasNext());
         }

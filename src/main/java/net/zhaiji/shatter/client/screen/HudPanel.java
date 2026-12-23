@@ -371,12 +371,7 @@ final class HudPanel {
             widgets.add(slider);
             bottom += 24;
         } else if (!selection.isEmpty()) {
-            boolean locked = selection.stream().allMatch(editor::locked);
-            information.add(text(locked ? "locked" : "fixed", selectionName()));
-            if (locked) {
-                information.add(KeyMappings.HUD_LOCK.isUnbound() ? text("unlock_fallback")
-                        : text("unlock_hint", KeyMappings.HUD_LOCK.getTranslatedKeyMessage()));
-            }
+            describeRestrictions();
         }
         if (previewingElement) {
             information.add(text("preview_shown"));
@@ -394,6 +389,45 @@ final class HudPanel {
                     new Action(CommonComponents.GUI_DONE, editor::save, true)));
         }
         bottom -= 4;
+    }
+
+    record SelectionLocks(int count, boolean direct, String source) {
+        static SelectionLocks inspect(HudLayout layout, List<String> selection) {
+            int count = 0;
+            boolean direct = true;
+            String source = "";
+            for (String id : selection) {
+                String root = layout.root(id);
+                if (layout.rule(root).locked()) {
+                    direct &= root.equals(id) && layout.rule(id).link() != Link.FULL;
+                    source = count == 0 || source.equals(root) ? root : "";
+                    count++;
+                }
+            }
+            boolean all = count == selection.size() && count > 0;
+            return new SelectionLocks(count, all && direct, all && !direct ? source : "");
+        }
+    }
+
+    private void describeRestrictions() {
+        SelectionLocks locks = SelectionLocks.inspect(layout, selection);
+        if (locks.count() > 0 && locks.count() < selection.size()) {
+            information.add(text("locked", restrictedName(true, locks.count())));
+            information.add(text("fixed", restrictedName(false, selection.size() - locks.count())));
+            return;
+        }
+        information.add(text(locks.count() > 0 ? "locked" : "fixed", selectionName()));
+        if (!locks.source().isEmpty() && editor.available(locks.source()) && layout.rule(locks.source()).link() != Link.FULL) {
+            information.add(text("inherited_lock", name(locks.source())));
+        } else if (locks.direct() && !editor.editingGroup()) {
+            information.add(KeyMappings.HUD_LOCK.isUnbound() ? text("unlock_fallback")
+                    : text("unlock_hint", KeyMappings.HUD_LOCK.getTranslatedKeyMessage()));
+        }
+    }
+
+    private Component restrictedName(boolean locked, int count) {
+        return count == 1 ? name(selection.stream().filter(id -> layout.locked(id) == locked).findFirst().orElseThrow())
+                : text("history.count", count);
     }
 
     private void buttons(List<Action> actions) {

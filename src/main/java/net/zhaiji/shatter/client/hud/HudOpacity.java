@@ -62,9 +62,14 @@ final class HudOpacity {
         }
     }
 
-    private static void flush(GuiGraphics graphics) {
+    static GlStateBackup backup() {
         GlStateBackup state = new GlStateBackup();
         RenderSystem.backupGlState(state);
+        return state;
+    }
+
+    private static void flush(GuiGraphics graphics) {
+        GlStateBackup state = backup();
         try {
             graphics.flush();
         } finally {
@@ -94,8 +99,7 @@ final class HudOpacity {
     }
 
     private static void blend(ShaderInstance shader, float opacity) {
-        GlStateBackup state = new GlStateBackup();
-        RenderSystem.backupGlState(state);
+        GlStateBackup state = backup();
         float[] color = new float[4];
         GL11.glGetFloatv(ARBImaging.GL_BLEND_COLOR, color);
         int colorEquation = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB);

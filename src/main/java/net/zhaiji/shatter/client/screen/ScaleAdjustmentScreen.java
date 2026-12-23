@@ -133,13 +133,14 @@ public final class ScaleAdjustmentScreen extends Screen {
         for (HudProfile profile : HudProfiles.all()) {
             ScaleDraft saved = destination.drafts().get(profile.id());
             if (saved != null) {
+                saved.resumeHudSize(this.originalHudSize, destination.hudSizeOverride());
                 this.profileDrafts.put(profile.id(), saved);
             }
             if (profile.id().equals(destination.id())) {
                 target = profile;
             }
         }
-        this.draft.syncHudSize(destination.hudSize());
+        this.draft.resumeHudSize(this.originalHudSize, destination.hudSizeOverride());
         this.syncProfile();
         return target == null ? this : new ScaleAdjustmentScreen(new ProfileEdit(this, new HudProfilesScreen(this)), target);
     }
@@ -464,16 +465,25 @@ public final class ScaleAdjustmentScreen extends Screen {
     }
 
     void profilesModified(String id) {
-        this.profileDrafts.remove(id);
+        ScaleDraft cached = this.profileDrafts.get(id);
+        if (cached != null) {
+            cached.acceptHudMultiplier(HudProfiles.get(id).multiplier());
+        }
         if (id.equals(this.profile.id())) {
             this.syncProfile();
         }
     }
 
+    void profileDeleted(String id) {
+        this.profileDrafts.remove(id);
+        this.syncProfile();
+    }
+
     void syncProfile() {
         int size = this.draft.size(true);
         this.profile = HudProfiles.current();
-        this.draft = this.profileDrafts.computeIfAbsent(this.profile.id(), id -> ScaleRules.draft(null, this.draft.size(false)));
+        this.draft = this.profileDrafts.computeIfAbsent(this.profile.id(), id ->
+                ScaleRules.hudDraft(this.draft.size(false), this.originalHudSize, this.profile.multiplier()));
         this.draft.syncHudSize(size);
         this.preview = ScalePreview.of(null, this.draft, this.draft.match());
     }
@@ -502,11 +512,11 @@ public final class ScaleAdjustmentScreen extends Screen {
         if (minecraft.screen == null && minecraft.level != null) {
             HudCapture.ProfileReturn destination = null;
             if (this.edit != null) {
-                Map<String, ScaleDraft> drafts = new LinkedHashMap<>(this.edit.outer.profileDrafts);
-                if (saveScale) {
-                    drafts.remove(this.profile.id());
+                if (saveScale && (this.scaleChanged(this.profile.id()) || this.edit.outer.scaleChanged(this.profile.id()))) {
+                    this.edit.outer.profilesModified(this.profile.id());
                 }
-                destination = new HudCapture.ProfileReturn(this.profile.id(), this.edit.outer.draft.size(true), drafts);
+                destination = new HudCapture.ProfileReturn(this.profile.id(), this.edit.outer.draft.hudSizeOverride(),
+                        Map.copyOf(this.edit.outer.profileDrafts));
             }
             HudCapture.start(seconds, editor.captureTarget(), destination);
         }

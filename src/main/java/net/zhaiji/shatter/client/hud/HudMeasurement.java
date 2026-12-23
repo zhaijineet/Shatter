@@ -9,6 +9,9 @@ import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 
 public final class HudMeasurement {
     private static final ResourceLocation GUI_ATLAS = ResourceLocation.withDefaultNamespace("textures/atlas/gui.png");
@@ -17,6 +20,7 @@ public final class HudMeasurement {
     private final HudTransform transform;
     private final boolean measuring;
     private ScreenRectangle scissor;
+    private CaptureScissors captureScissors;
     private int scissorDepth;
     private boolean pushingScissor;
     private boolean onScreen;
@@ -25,10 +29,13 @@ public final class HudMeasurement {
     private double right = Double.NEGATIVE_INFINITY;
     private double bottom = Double.NEGATIVE_INFINITY;
 
-    private HudMeasurement(GuiGraphics graphics, HudTransform transform, boolean measuring) {
+    private HudMeasurement(GuiGraphics graphics, HudTransform transform, boolean measuring, boolean element) {
         this.measuring = measuring;
         this.graphics = graphics;
         this.transform = transform;
+        if (element && active != null && active.graphics == graphics) {
+            scissor = active.scissor;
+        }
     }
 
     @Nullable
@@ -45,11 +52,21 @@ public final class HudMeasurement {
     }
 
     static HudMeasurement apply(GuiGraphics graphics, HudTransform transform, Runnable render, boolean measuring, boolean element) {
+        HudMeasurement measurement = new HudMeasurement(graphics, transform, measuring, element);
+        measurement.run(render, element);
+        return measurement;
+    }
+
+    static HudMeasurement captureHidden(GuiGraphics graphics, HudTransform transform, Runnable render, boolean element) {
+        // 先继承容器裁剪；隐藏用的空裁剪只影响画面，不参与定向测量。
+        HudMeasurement measurement = new HudMeasurement(graphics, transform, true, element);
+        measurement.captureScissors = new CaptureScissors(measurement.scissor);
+        hide(graphics, () -> measurement.run(render, element));
+        return measurement;
+    }
+
+    private void run(Runnable render, boolean element) {
         HudMeasurement previous = active;
-        HudMeasurement measurement = new HudMeasurement(graphics, transform, measuring);
-        if (element && previous != null && previous.graphics == graphics) {
-            measurement.scissor = previous.scissor;
-        }
         PoseStack pose = graphics.pose();
         boolean transformed = !transform.identity();
         PoseStack.Pose parent = element ? pose.last() : null;
@@ -57,7 +74,7 @@ public final class HudMeasurement {
             pose.pushPose();
         }
         try {
-            active = measurement;
+            active = this;
             if (transformed) {
                 // 左乘屏幕空间变换，保留Pre监听器的姿态和物品光照法线。
                 float scale = (float) transform.scale();
@@ -68,7 +85,6 @@ public final class HudMeasurement {
             } else {
                 render.run();
             }
-            return measurement;
         } finally {
             active = previous;
             if (element) {
@@ -76,11 +92,13 @@ public final class HudMeasurement {
                 while (!pose.clear() && pose.last() != parent) {
                     pose.popPose();
                 }
-                while (measurement.scissorDepth-- > 0) {
-                    graphics.disableScissor();
-                }
             } else if (transformed) {
                 pose.popPose();
+            }
+            if (element || captureScissors != null) {
+                while (scissorDepth-- > 0) {
+                    graphics.disableScissor();
+                }
             }
         }
     }
@@ -112,16 +130,25 @@ public final class HudMeasurement {
 
     public static void hide(GuiGraphics graphics, Runnable render) {
         // 空裁剪保留图层回调和布局计算，前后分别提交批次，避免裁掉相邻图层。
-        graphics.flush();
-        graphics.enableScissor(0, 0, 0, 0);
+        var state = HudOpacity.backup();
         try {
-            render.run();
-        } finally {
+            graphics.flush();
+            graphics.enableScissor(0, 0, 0, 0);
             try {
-                graphics.flush();
+                // 托管批次切换裁剪时还会隐式提交，进入回调前再恢复深度测试。
+                if (!state.depthEnabled) {
+                    RenderSystem.disableDepthTest();
+                }
+                render.run();
             } finally {
-                graphics.disableScissor();
+                try {
+                    graphics.flush();
+                } finally {
+                    graphics.disableScissor();
+                }
             }
+        } finally {
+            RenderSystem.restoreGlState(state);
         }
     }
 
@@ -139,21 +166,51 @@ public final class HudMeasurement {
         }
         active.pushingScissor = true;
         HudTransform transform = active.transform;
-        if (transform.identity()) {
-            return rectangle;
+        if (!transform.identity()) {
+            int left = (int) Math.round(transform.horizontal(rectangle.left()));
+            int top = (int) Math.round(transform.vertical(rectangle.top()));
+            int right = (int) Math.round(transform.horizontal(rectangle.right()));
+            int bottom = (int) Math.round(transform.vertical(rectangle.bottom()));
+            rectangle = new ScreenRectangle(left, top, right - left, bottom - top);
         }
-        int left = (int) Math.round(transform.horizontal(rectangle.left()));
-        int top = (int) Math.round(transform.vertical(rectangle.top()));
-        int right = (int) Math.round(transform.horizontal(rectangle.right()));
-        int bottom = (int) Math.round(transform.vertical(rectangle.bottom()));
-        return new ScreenRectangle(left, top, right - left, bottom - top);
+        if (active.captureScissors != null) {
+            active.scissor = active.captureScissors.push(rectangle);
+        }
+        return rectangle;
     }
 
     public static void scissor(GuiGraphics graphics, @Nullable ScreenRectangle rectangle) {
         if (active != null && active.graphics == graphics) {
             active.scissorDepth += active.pushingScissor ? 1 : -1;
+            if (active.captureScissors == null) {
+                active.scissor = rectangle;
+            } else if (!active.pushingScissor) {
+                active.scissor = active.captureScissors.pop();
+            }
             active.pushingScissor = false;
-            active.scissor = rectangle;
+        }
+    }
+
+    static final class CaptureScissors {
+        private final List<ScreenRectangle> stack = new ArrayList<>();
+
+        CaptureScissors(@Nullable ScreenRectangle parent) {
+            stack.add(parent);
+        }
+
+        ScreenRectangle push(ScreenRectangle rectangle) {
+            ScreenRectangle parent = stack.getLast();
+            ScreenRectangle clip = parent == null ? rectangle : Objects.requireNonNullElse(parent.intersection(rectangle), ScreenRectangle.empty());
+            stack.add(clip);
+            return clip;
+        }
+
+        @Nullable
+        ScreenRectangle pop() {
+            if (stack.size() > 1) {
+                stack.removeLast();
+            }
+            return stack.getLast();
         }
     }
 

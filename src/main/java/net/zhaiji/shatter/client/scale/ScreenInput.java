@@ -5,9 +5,17 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.InBedChatScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.ShareToLanScreen;
+import net.minecraft.client.gui.screens.inventory.CommandBlockEditScreen;
+import net.minecraft.client.gui.screens.inventory.MinecartCommandBlockEditScreen;
 import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
 import net.minecraft.client.gui.screens.recipebook.RecipeUpdateListener;
+import net.zhaiji.shatter.mixin.AbstractCommandBlockEditScreenAccessor;
+import net.zhaiji.shatter.mixin.ChatScreenAccessor;
+import net.zhaiji.shatter.mixin.CommandSuggestionsAccessor;
 import net.zhaiji.shatter.mixin.EditBoxAccessor;
 import net.zhaiji.shatter.mixin.RecipeBookComponentAccessor;
 
@@ -16,6 +24,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class ScreenInput {
+    private static final CallScope<ShareToLanScreen> LAN_RESIZE = new CallScope<>();
+
     private ScreenInput() {}
 
     @Nullable
@@ -48,7 +58,36 @@ public final class ScreenInput {
         return null;
     }
 
+    public static boolean preservingLanSettings(ShareToLanScreen screen) {
+        return LAN_RESIZE.current() == screen;
+    }
+
     static void preserve(Screen screen, Runnable resize) {
+        if (screen.getClass() == ShareToLanScreen.class) {
+            preserveSelection(screen, () -> LAN_RESIZE.run((ShareToLanScreen) screen, resize));
+        } else if (screen.getClass() == ChatScreen.class || screen.getClass() == InBedChatScreen.class) {
+            preserveChat(screen, resize);
+        } else {
+            preserveSelection(screen, resize);
+        }
+    }
+
+    private static void preserveChat(Screen screen, Runnable resize) {
+        ChatScreenAccessor chat = (ChatScreenAccessor) screen;
+        int historyPosition = chat.shatter$getHistoryPosition();
+        var previous = chat.shatter$getCommandSuggestions();
+        preserveSelection(screen, resize);
+        var suggestions = chat.shatter$getCommandSuggestions();
+        if (previous == null || suggestions == null || previous == suggestions) {
+            return;
+        }
+        // 原版只重置历史索引，直接复位才能保留historyBuffer中的草稿，不触发翻历史时的覆盖。
+        chat.shatter$setHistoryPosition(Math.min(historyPosition, chat.shatter$getHistoryPosition()));
+        suggestions.setAllowSuggestions(((CommandSuggestionsAccessor) previous).shatter$getAllowSuggestions());
+        suggestions.updateCommandInfo();
+    }
+
+    private static void preserveSelection(Screen screen, Runnable resize) {
         if (!(focused(screen) instanceof EditBox input) || !input.canConsumeInput()) {
             resize.run();
             return;
@@ -93,6 +132,13 @@ public final class ScreenInput {
             }
         }
         restored.setHighlightPos(anchor);
-        restored.setCursorPosition(cursor);
+        if (restored.getCursorPosition() != cursor
+                && (screen.getClass() == CommandBlockEditScreen.class || screen.getClass() == MinecartCommandBlockEditScreen.class)
+                && ((AbstractCommandBlockEditScreenAccessor) screen).shatter$getCommandEdit() == restored) {
+            // 命令框的原版响应器会按光标位置更新建议，保留已恢复的选区锚点。
+            restored.moveCursorTo(cursor, true);
+        } else {
+            restored.setCursorPosition(cursor);
+        }
     }
 }

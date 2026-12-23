@@ -501,7 +501,7 @@ public final class HudProfilesScreen extends Screen {
         long rules = HudProfiles.rules().stream().filter(rule -> rule.profileId().equals(id)).count();
         this.confirm(text("delete"), text("delete_hint", name(this.selected), rules), () -> this.guard(this.selected, null, () -> {
             HudProfiles.delete(id);
-            this.parent.profilesModified(id);
+            this.parent.profileDeleted(id);
             this.home(HudProfiles.current().id());
         }));
     }

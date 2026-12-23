@@ -32,20 +32,30 @@ public final class HudTransition {
     private final Map<String, Appearance> displayed = new HashMap<>();
     private final Map<String, HudTransform> transforms = new HashMap<>();
     private final Map<String, HudBox> sourceBounds = new HashMap<>();
+    private final Map<String, String> projectionAnchors = new HashMap<>();
     private final Set<String> absent = new HashSet<>();
     private long started = -1;
     private double progress;
 
-    private HudTransition(Minecraft minecraft, HudProfile source, HudProfile target, GuiMetrics sourceMetrics,
-                          GuiMetrics targetMetrics, Map<String, Appearance> interrupted) {
-        this.level = new WeakReference<>(minecraft.level);
-        this.source = source;
+    HudTransition(@Nullable ClientLevel level, HudProfile previous, HudProfile target, GuiMetrics targetMetrics,
+                  Effect effect, int duration, @Nullable HudTransition ongoing) {
+        this.level = new WeakReference<>(level);
         this.target = target;
-        this.sourceMetrics = sourceMetrics;
         this.targetMetrics = targetMetrics;
-        this.interrupted = interrupted;
-        this.effect = HudProfiles.effect();
-        this.duration = HudProfiles.durationMillis();
+        this.effect = effect;
+        this.duration = duration;
+        if (ongoing != null && ongoing.level.get() == level && ongoing.target.id().equals(previous.id())) {
+            // 两次切换之间可能根本没画过一帧，不能把中间预设当成已经显示的画面。
+            boolean atSource = ongoing.started < 0 || ongoing.firstProjection();
+            source = atSource ? ongoing.source : previous;
+            sourceMetrics = atSource ? ongoing.sourceMetrics : ongoing.targetMetrics;
+            interrupted = atSource ? ongoing.interrupted : ongoing.displayed;
+        } else {
+            source = previous;
+            sourceMetrics = previous.multiplier() == target.multiplier() ? targetMetrics : new GuiMetrics(
+                    targetMetrics.framebufferWidth(), targetMetrics.framebufferHeight(), targetMetrics.scale() / target.multiplier() * previous.multiplier());
+            interrupted = Map.of();
+        }
     }
 
     public static void switched(HudProfile previous) {
@@ -58,22 +68,8 @@ public final class HudTransition {
             active = null;
             return;
         }
-        GuiMetrics target = ScaleRuntime.hud(minecraft);
-        GuiMetrics source = previous.multiplier() == current.multiplier() ? target : new GuiMetrics(
-                target.framebufferWidth(), target.framebufferHeight(), target.scale() / current.multiplier() * previous.multiplier());
-        Map<String, Appearance> interrupted = Map.of();
-        if (active != null && active.level.get() == minecraft.level && active.target.id().equals(previous.id())) {
-            // 两次切换之间可能根本没画过一帧，不能把中间预设当成已经显示的画面。
-            if (active.started < 0 || active.firstProjection()) {
-                previous = active.source;
-                source = active.sourceMetrics;
-                interrupted = active.interrupted;
-            } else {
-                source = active.targetMetrics;
-                interrupted = active.displayed;
-            }
-        }
-        active = new HudTransition(minecraft, previous, current, source, target, interrupted);
+        active = new HudTransition(minecraft.level, previous, current, ScaleRuntime.hud(minecraft),
+                HudProfiles.effect(), HudProfiles.durationMillis(), active);
     }
 
     private static boolean playing(Minecraft minecraft) {
@@ -92,15 +88,18 @@ public final class HudTransition {
             active = null;
             return null;
         }
-        long now = Util.getMillis();
-        if (active.started < 0) {
-            active.started = now;
-        }
-        active.progress = Math.max(0, (now - active.started) / (double) active.duration);
-        if (active.progress >= 1) {
+        if (!active.advance(Util.getMillis())) {
             active = null;
         }
         return active;
+    }
+
+    boolean advance(long now) {
+        if (started < 0) {
+            started = now;
+        }
+        progress = Math.max(0, (now - started) / (double) duration);
+        return progress < 1;
     }
 
     private boolean firstProjection() {
@@ -145,19 +144,15 @@ public final class HudTransition {
             return destination;
         }
         boolean rescaled = !sourceMetrics.equals(targetMetrics);
+        String anchor = rescaled ? projectionAnchor(id, states) : null;
         if (previous == null) {
-            HudTransform original = source.layout().transform(id, rescaled ? sourceBounds : bounds,
-                    sourceMetrics.width(), sourceMetrics.height(), transforms);
+            HudTransform original = anchor != null
+                    ? source.layout().transform(id, sourceBounds, sourceMetrics.width(), sourceMetrics.height(), transforms)
+                    : source.layout().transform(id, bounds, targetMetrics.width(), targetMetrics.height(), rescaled ? null : transforms);
             previous = appearance(source.layout(), id, original);
         }
-        if (rescaled) {
-            String anchor = id;
-            HudBox current = projectionAnchor(states, anchor);
-            while ((current == null || !sourceBounds.containsKey(anchor)) && source.layout().effective(anchor).link() == HudRule.Link.FULL) {
-                anchor = source.layout().effective(anchor).parent();
-                current = projectionAnchor(states, anchor);
-            }
-            previous = reproject(previous, sourceMetrics.scale() / targetMetrics.scale(), sourceBounds.get(anchor), current);
+        if (anchor != null) {
+            previous = reproject(previous, sourceMetrics.scale() / targetMetrics.scale(), sourceBounds.get(anchor), states.get(anchor).projectionAnchor());
         }
         Appearance result = interpolate(effect, progress, previous, destination);
         displayed.put(id, result);
@@ -165,19 +160,37 @@ public final class HudTransition {
     }
 
     @Nullable
-    private static HudBox projectionAnchor(Map<String, HudLayerBounds> states, String id) {
-        HudLayerBounds state = states.get(id);
-        return state == null ? null : state.projectionAnchor();
+    private String projectionAnchor(String id, Map<String, HudLayerBounds> states) {
+        // 首次进入目标投影就固定支点；没有成对支点时只插值局部变换，不因下一帧测量完成而跳回源位置。
+        String anchor = projectionAnchors.getOrDefault(id, id);
+        if (anchor == null) {
+            return null;
+        }
+        while (true) {
+            HudLayerBounds state = states.get(anchor);
+            if (state != null && state.projectionAnchor() != null && sourceBounds.containsKey(anchor)) {
+                if (!anchor.equals(id)) {
+                    projectionAnchors.put(id, anchor);
+                }
+                return anchor;
+            }
+            HudRule rule = source.layout().effective(anchor);
+            if (rule.link() != HudRule.Link.FULL) {
+                projectionAnchors.put(id, null);
+                return null;
+            }
+            anchor = rule.parent();
+        }
     }
 
     private static Appearance appearance(HudLayout layout, String id, HudTransform transform) {
         return new Appearance(transform, layout.hidden(id) ? 0 : 1);
     }
 
-    static Appearance reproject(Appearance source, double ratio, @Nullable HudBox original, @Nullable HudBox current) {
+    static Appearance reproject(Appearance source, double ratio, HudBox original, HudBox current) {
         // 新旧GUI投影会使原版重新排版，先对齐原生支点，再将像素距离换到目标投影。
-        double horizontal = original == null || current == null ? 0 : original.centerX() - current.centerX();
-        double vertical = original == null || current == null ? 0 : original.centerY() - current.centerY();
+        double horizontal = original.centerX() - current.centerX();
+        double vertical = original.centerY() - current.centerY();
         HudTransform transform = source.transform();
         return new Appearance(new HudTransform(transform.scale() * ratio, transform.horizontal(horizontal) * ratio,
                 transform.vertical(vertical) * ratio), source.opacity());

@@ -43,6 +43,12 @@ public final class EditHistory {
         previous = "";
     }
 
+    public void forgetTarget(String target) {
+        undo.removeIf(edit -> target.equals(edit.target()));
+        redo.removeIf(edit -> target.equals(edit.target()));
+        separate();
+    }
+
     public boolean canUndo() {
         return !undo.isEmpty();
     }

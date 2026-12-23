@@ -331,6 +331,8 @@ public final class HudLayers {
         if (frame.transition != null) {
             HudTransition.Appearance appearance = frame.transition.appearance(layer.id(), transform, BOUNDS, STATES);
             HudMeasurement.opacity(frame.graphics, appearance.opacity(), () -> draw(layer, appearance.transform(), render));
+        } else if (layer.hidden() && layer.bounds() != null && HudCapture.targets(layer.id())) {
+            measured(layer, HudMeasurement.captureHidden(frame.graphics, transform, render, layer.container() != null), true);
         } else if (layer.hidden()) {
             HudMeasurement.hide(frame.graphics, () -> draw(layer, transform, render));
         } else {
@@ -339,7 +341,6 @@ public final class HudLayers {
     }
 
     private static void draw(Layer layer, HudTransform transform, Runnable render) {
-        String id = layer.id();
         Plan current = frame.plan;
         HudLayerBounds state = layer.bounds();
         boolean measuring = state != null && (current.inspecting() || !state.trusted());
@@ -348,7 +349,15 @@ public final class HudLayers {
             return;
         }
         HudMeasurement measurement = HudMeasurement.apply(frame.graphics, transform, render, measuring, layer.container() != null);
-        HudBox measured = measuring ? measurement.bounds() : null;
+        if (measuring) {
+            measured(layer, measurement, false);
+        }
+    }
+
+    private static void measured(Layer layer, HudMeasurement measurement, boolean captureHidden) {
+        String id = layer.id();
+        HudLayerBounds state = layer.bounds();
+        HudBox measured = measurement.bounds();
         if (measured == null) {
             return;
         }
@@ -363,15 +372,13 @@ public final class HudLayers {
             }
             return;
         }
-        if (!layer.hidden()) {
-            if (measurement.onScreen()) {
-                VISIBLE.add(id);
-            }
-            if (HudCapture.active()) {
-                HudBox raw = state.capture(measured);
-                if (displayed(id)) {
-                    HudCapture.record(id, raw);
-                }
+        if (!layer.hidden() && measurement.onScreen()) {
+            VISIBLE.add(id);
+        }
+        if (HudCapture.active() && (!layer.hidden() || captureHidden)) {
+            HudBox raw = state.capture(measured);
+            if (captureHidden || displayed(id)) {
+                HudCapture.record(id, raw);
             }
         }
         state.measured(VanillaHudBounds.stabilize(id, measured, width, height));

@@ -32,6 +32,26 @@ public final class HudCanvasTests {
         expect(grouped, List.of(), List.of("detail", group), group);
         expect(grouped, List.of(), List.of("food", "health"), "food", "health");
         resetChoices();
+        lockHints(layout.toggleLock("food").toggleLock("health"));
+        expectLocks(grouped.toggleLock(group), List.of("detail"), 1, false, group);
+    }
+
+    private static void lockHints(HudLayout layout) {
+        expectLocks(layout, List.of("food", "health"), 2, true, "");
+        expectLocks(layout, List.of("detail"), 1, false, "food");
+        expectLocks(layout, List.of("detail", "overlay"), 2, false, "food");
+        expectLocks(layout, List.of("food", "detail"), 2, false, "food");
+        expectLocks(layout, List.of("health", "overlay"), 2, false, "");
+        expectLocks(layout, List.of("icon", "overlay"), 1, false, "");
+        expectLocks(layout, List.of("icon"), 0, false, "");
+        expectLocks(layout.toggleLock("label"), List.of("icon"), 1, false, "label");
+    }
+
+    private static void expectLocks(HudLayout layout, List<String> selection, int count, boolean direct, String source) {
+        HudPanel.SelectionLocks locks = HudPanel.SelectionLocks.inspect(layout, selection);
+        if (locks.count() != count || locks.direct() != direct || !locks.source().equals(source)) {
+            throw new AssertionError("Unexpected lock hint for " + selection + ": " + locks);
+        }
     }
 
     private static void resetChoices() {
