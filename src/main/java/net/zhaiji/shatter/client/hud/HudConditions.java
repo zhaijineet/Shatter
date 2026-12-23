@@ -1,5 +1,6 @@
 package net.zhaiji.shatter.client.hud;
 
+import javax.annotation.Nullable;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -12,19 +13,28 @@ public final class HudConditions {
 
     public enum Type { SURVIVAL, CREATIVE, ADVENTURE, SPECTATOR, RIDING, WATER, DIMENSION }
 
+    public static boolean validDimension(@Nullable String dimension) {
+        return dimension != null && dimension.length() <= 256 && DIMENSION_ID.matcher(dimension).matches();
+    }
+
     public record Rule(String profileId, Type type, String dimension, boolean enabled) {
         public Rule {
             HudProfile.checkId(profileId);
-            if (type == null || dimension == null || dimension.length() > 256
-                    || (type == Type.DIMENSION ? !DIMENSION_ID.matcher(dimension).matches() : !dimension.isEmpty())) {
+            if (type == null || (type == Type.DIMENSION ? !validDimension(dimension) : !"".equals(dimension))) {
                 throw new IllegalArgumentException("Invalid HUD condition");
             }
         }
     }
 
     static String choose(List<Rule> rules, String fallback, Type mode, boolean riding, boolean water, String dimension) {
+        Rule rule = match(rules, mode, riding, water, dimension);
+        return rule == null ? fallback : rule.profileId();
+    }
+
+    @Nullable
+    static Rule match(List<Rule> rules, Type mode, boolean riding, boolean water, String dimension) {
         if (mode == null) {
-            return fallback;
+            return null;
         }
         for (int index = 0; index < rules.size(); index++) {
             Rule rule = rules.get(index);
@@ -38,10 +48,10 @@ public final class HudConditions {
                 default -> rule.type == mode;
             };
             if (matches) {
-                return rule.profileId;
+                return rule;
             }
         }
-        return fallback;
+        return null;
     }
 
     boolean ready(String current, String target, int debounce) {

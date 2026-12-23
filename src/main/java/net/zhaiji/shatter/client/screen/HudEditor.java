@@ -5,12 +5,15 @@ import net.minecraft.Util;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.zhaiji.shatter.client.hud.HudBox;
+import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudGroups;
 import net.zhaiji.shatter.client.hud.HudHistory;
 import net.zhaiji.shatter.client.hud.HudLayers;
 import net.zhaiji.shatter.client.hud.HudLayout;
+import net.zhaiji.shatter.client.hud.HudProfile;
 import net.zhaiji.shatter.client.hud.HudProfiles;
 import net.zhaiji.shatter.client.hud.HudRule;
 import net.zhaiji.shatter.client.hud.HudRule.Anchor;
@@ -30,8 +33,8 @@ import java.util.Map;
 
 final class HudEditor {
     final HudModifiers modifiers = new HudModifiers();
-    private final HudLayout initial;
-    private final String profileId = HudProfiles.current().id();
+    private final HudProfile profile;
+    private final boolean independent;
     private final HudHistory history;
     private final List<String> selection = new ArrayList<>();
     private final HudPanel panel;
@@ -48,12 +51,21 @@ final class HudEditor {
     private long messageUntil;
     private Component message;
 
-    HudEditor(HudLayout initial, Runnable returnToScale) {
-        this.initial = initial;
-        this.history = new HudHistory(this.initial);
+    HudEditor(HudProfile profile, boolean independent, Runnable returnToScale) {
+        this.profile = profile;
+        this.independent = independent;
+        this.history = new HudHistory(profile.layout());
         this.returnToScale = returnToScale;
         this.canvas = new HudCanvas(this);
         this.panel = new HudPanel(this);
+        String target = HudCapture.takeTarget(profile.id());
+        if (!target.isEmpty()) {
+            if (HudCapture.ids().contains(target) && editable(target)) {
+                setSelection(List.of(target));
+            } else {
+                notify(HudPanel.text("capture_missed", panel.name(target)));
+            }
+        }
     }
 
     HudPanelFocus init(int width, int height) {
@@ -292,7 +304,40 @@ final class HudEditor {
     }
 
     void change(HudLayout next) {
-        history.change(space().protectLocked(history.current(), next), "", Util.getMillis());
+        if (next != history.current()) {
+            HudHistory.ListEdit edit = history.listEdit(next);
+            change(next, edit.action(), edit.targets());
+        }
+    }
+
+    void change(HudLayout next, String action, List<String> targets) {
+        change(next, description(action, targets));
+    }
+
+    private void change(HudLayout next, Component description) {
+        history.change(space().protectLocked(history.current(), next), "", Util.getMillis(), description.getString());
+    }
+
+    private Component description(String action, List<String> targets) {
+        Component target = targets.size() == 1 ? panel.name(targets.getFirst()) : HudPanel.text("history.count", targets.size());
+        String key = action.equals("lock") || action.equals("unlock") ? action : "history." + action;
+        return HudPanel.text(key, target);
+    }
+
+    Component resetHint(Component description) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(description);
+        if (history.canUndo() && !KeyMappings.UNDO.isUnbound()) {
+            lines.add(shortcutHint(KeyMappings.UNDO));
+        }
+        if (history.canRedo() && !KeyMappings.REDO.isUnbound()) {
+            lines.add(shortcutHint(KeyMappings.REDO));
+        }
+        return CommonComponents.joinLines(lines);
+    }
+
+    private static Component shortcutHint(KeyMapping mapping) {
+        return HudPanel.text("history.shortcut", Component.translatable(mapping.getName()), mapping.getTranslatedKeyMessage());
     }
 
     void toggleLock(String id) {
@@ -314,14 +359,14 @@ final class HudEditor {
     }
 
     void setPercent(int percent) {
-        if (adjustable()) {
-            change(resized(space(), percent));
+        List<String> roots = movable();
+        if (!roots.isEmpty()) {
+            change(resized(space(), roots, percent), "scale", roots);
         }
     }
 
-    private HudLayout resized(HudSpace space, int percent) {
+    private HudLayout resized(HudSpace space, List<String> roots, int percent) {
         HudLayout initial = history.current();
-        List<String> roots = movable();
         if (roots.isEmpty()) {
             return initial;
         }
@@ -342,28 +387,29 @@ final class HudEditor {
             setPercent(percent);
         } else {
             // 每帧从按下时的布局计算，避免往返拖动积累误差。
-            controlPreview = resized(sliderSpace, percent);
+            controlPreview = resized(sliderSpace, movable(), percent);
         }
     }
 
     void endControl(boolean commit) {
         if (commit && controlPreview != null) {
-            change(controlPreview);
+            change(controlPreview, sliderSpace == null ? "move" : "scale", movable());
         }
         controlPreview = null;
         sliderSpace = null;
     }
 
     void scrollSize(double amount) {
-        if (amount != 0 && adjustable()) {
+        List<String> roots = movable();
+        if (amount != 0 && !roots.isEmpty()) {
             int target = percent() + (amount > 0 ? 1 : -1) * modifiers.scaleStep(0);
-            history.change(resized(space(), target), "wheel", Util.getMillis());
+            history.change(resized(space(), roots, target), "wheel", Util.getMillis(), description("scale", roots).getString());
         }
     }
 
     void position(Anchor anchor) {
         if (selection.size() == 1 && adjustable()) {
-            change(space().position(layout(), primary(), anchor));
+            change(space().position(layout(), primary(), anchor), "move", selection);
         }
     }
 
@@ -395,6 +441,25 @@ final class HudEditor {
         return next;
     }
 
+    enum Reset {
+        NONE, SIZE, POSITION, OPTIONS;
+
+        static Reset choose(HudLayout current, HudLayout size, HudLayout position, HudLayout selected) {
+            if (size.equals(current) && position.equals(current)) {
+                return selected.equals(current) ? NONE : OPTIONS;
+            }
+            // 完整重置还会改变隐藏、组合或跟随关系时，保留范围选择。
+            if (position.equals(current) && size.equals(selected)) {
+                return SIZE;
+            }
+            return size.equals(current) && position.equals(selected) ? POSITION : OPTIONS;
+        }
+    }
+
+    Reset selectionReset() {
+        return Reset.choose(layout(), reset(false, true), reset(true, false), reset(true, true));
+    }
+
     boolean canResetPosition() {
         return !reset(true, false).equals(layout());
     }
@@ -408,21 +473,22 @@ final class HudEditor {
     }
 
     void resetPosition() {
-        change(reset(true, false));
+        change(reset(true, false), "reset_position", movable());
     }
 
     void resetScale() {
-        change(reset(false, true));
+        change(reset(false, true), "reset_size", movable());
         selectionChanged();
     }
 
     void resetSelected() {
-        change(reset(true, true));
+        change(reset(true, true), "reset", selection.stream().filter(id -> !locked(id)).toList());
         selectionChanged();
     }
 
     void resetLayout(boolean includeLocked) {
-        change(includeLocked ? layout().resetAll() : layout().resetUnlocked());
+        change(includeLocked ? layout().resetAll() : layout().resetUnlocked(),
+                HudPanel.text(includeLocked ? "reset_all" : "reset_unlocked"));
         clear();
     }
 
@@ -431,7 +497,8 @@ final class HudEditor {
         List<String> moving = movable();
         HudBox range = space.resizeBounds(layout(), moving);
         if (range != null) {
-            change(space.move(layout(), moving, space.width() * 0.5 - range.centerX(), space.height() * 0.5 - range.centerY()));
+            HudLayout centered = space.move(layout(), moving, space.width() * 0.5 - range.centerX(), space.height() * 0.5 - range.centerY());
+            change(centered, "recover", moving);
         }
     }
 
@@ -452,7 +519,7 @@ final class HudEditor {
             showMessage("unmeasured");
             return;
         }
-        change(next);
+        change(next, "ungroup", List.of(groupId));
         groupId = "";
         setSelection(members);
     }
@@ -511,7 +578,11 @@ final class HudEditor {
         try {
             HudLayout linked = space.link(layout(), sources, target, mode);
             if (!linked.equals(layout())) {
-                change(linked);
+                if (mode == Link.GROUP) {
+                    change(linked, "group", sources);
+                } else {
+                    change(linked, mode == Link.FULL ? "full" : "follow", sources.stream().filter(id -> !id.equals(target)).toList());
+                }
                 select(mode == Link.GROUP ? layout().root(target) : selection.size() == 1 ? primary() : target, false);
             }
             return true;
@@ -543,7 +614,7 @@ final class HudEditor {
     }
 
     void arrange(HudLayout next) {
-        change(next);
+        change(next, "align", adjustableSelection());
         selectionChanged();
     }
 
@@ -560,7 +631,8 @@ final class HudEditor {
     void restoreBindings(List<String> ids) {
         HudLayout restored = space().restoreBindings(layout(), ids);
         if (!restored.equals(layout())) {
-            arrange(restored);
+            change(restored, "restore", ids);
+            selectionChanged();
         } else if (!ids.isEmpty()) {
             notify(HudRelation.reason(space().restoreStatus(layout(), ids.getFirst())));
         }
@@ -583,7 +655,7 @@ final class HudEditor {
                 return;
             }
         }
-        change(next);
+        change(next, "detach", sources);
         selectionChanged();
     }
 
@@ -610,12 +682,27 @@ final class HudEditor {
         }
     }
 
-    boolean currentProfile() {
-        return profileId.equals(HudProfiles.current().id());
+    String captureTarget() {
+        return panel.captureTarget();
+    }
+
+    Component profileName() {
+        return HudProfilesScreen.name(profile);
+    }
+
+    Component profileTitle() {
+        if (independent) {
+            return ScaleLabels.text("editing", profileName());
+        }
+        return HudProfiles.all().size() > 1 ? ScaleLabels.text("hud_profile", profileName()) : null;
+    }
+
+    boolean canSaveProfile() {
+        return independent || profile.id().equals(HudProfiles.current().id());
     }
 
     void save() {
-        if (changed() && (!currentProfile() || !ScaleRules.saveLayout(history.current()))) {
+        if (changed() && (!canSaveProfile() || !ScaleRules.saveLayout(profile.id(), history.current()))) {
             showMessage("save_failed");
             return;
         }
@@ -627,7 +714,7 @@ final class HudEditor {
     }
 
     boolean changed() {
-        return !initial.equals(history.current());
+        return !profile.layout().equals(history.current());
     }
 
     void back() {
@@ -772,7 +859,9 @@ final class HudEditor {
             if (horizontal == 0 && vertical == 0) {
                 return false;
             }
-            history.change(space().move(layout(), movable(), horizontal * step, vertical * step), "key", Util.getMillis());
+            List<String> moving = movable();
+            history.change(space().move(layout(), moving, horizontal * step, vertical * step), "key", Util.getMillis(),
+                    description("move", moving).getString());
         } else {
             return false;
         }
@@ -782,11 +871,8 @@ final class HudEditor {
     private void restore(boolean redo) {
         HudLayout previousLayout = history.current();
         List<String> previous = movable();
-        if (redo) {
-            history.redo();
-        } else {
-            history.undo();
-        }
+        (redo ? history.redo() : history.undo()).ifPresent(description ->
+                notify(HudPanel.text(redo ? "history.redo" : "history.undo", description)));
         normalizeSelection();
         List<String> roots = movable();
         boolean different = roots.stream().map(id -> layout().rule(id).scale()).distinct().count() > 1;

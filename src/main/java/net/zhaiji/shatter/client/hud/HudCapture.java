@@ -6,27 +6,46 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.gui.GuiLayerManager;
+import net.zhaiji.shatter.client.scale.ScaleDraft;
 
 import javax.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class HudCapture {
+    public record ProfileReturn(String id, int hudSize, Map<String, ScaleDraft> drafts) {}
+
     private static final Session SESSION = new Session();
+    private static ProfileReturn profileReturn;
+    private static String targetProfile;
     private static boolean resultsPending;
+    private static String pendingTarget = "";
     private static WeakReference<ClientLevel> level = new WeakReference<>(null);
 
     private HudCapture() {}
 
-    public static void start(int seconds) {
+    public static void start(int seconds, String target, @Nullable ProfileReturn destination) {
         ClientLevel current = Minecraft.getInstance().level;
         if (current == null || seconds < 0) {
             return;
         }
         level = new WeakReference<>(current);
         SESSION.start(seconds, Util.getMillis());
+        profileReturn = destination;
+        targetProfile = destination == null ? null : destination.id();
+        pendingTarget = target;
         resultsPending = true;
+    }
+
+    @Nullable
+    public static ProfileReturn profileReturn() {
+        return level.get() == Minecraft.getInstance().level ? profileReturn : null;
+    }
+
+    public static void returned() {
+        profileReturn = null;
     }
 
     public static void stop() {
@@ -35,7 +54,19 @@ public final class HudCapture {
 
     public static void clear() {
         SESSION.records.clear();
+        profileReturn = null;
+        targetProfile = null;
+        pendingTarget = "";
         resultsPending = false;
+    }
+
+    public static String takeTarget(String id) {
+        if (targetProfile != null && !targetProfile.equals(id) || active() && !SESSION.records.containsKey(pendingTarget)) {
+            return "";
+        }
+        String target = pendingTarget;
+        pendingTarget = "";
+        return target;
     }
 
     public static boolean openResults() {

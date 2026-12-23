@@ -265,7 +265,8 @@ public final class HudLayout {
         members(group).forEach(originals::remove);
         Set<String> remaining = new HashSet<>(hidden);
         if (remaining.remove(group)) {
-            remaining.addAll(members(group));
+            // 成员和完全跟随者继承组合隐藏，位置跟随者保留自身可见性。
+            independent.keySet().stream().filter(this::hidden).forEach(remaining::add);
         }
         return new HudLayout(next, snapping, originals, remaining, groupNames, detached).update(independent);
     }

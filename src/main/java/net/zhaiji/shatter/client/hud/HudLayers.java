@@ -6,6 +6,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.client.gui.GuiLayerManager;
 import net.zhaiji.shatter.api.client.RegisterHudEvent.Context;
+import net.zhaiji.shatter.client.scale.ScaleRuntime;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
 
 import javax.annotation.Nullable;
@@ -28,11 +29,13 @@ public final class HudLayers {
     private static final class Frame {
         final GuiGraphics graphics;
         final Plan plan;
+        final HudTransition transition;
         ResourceLocation container;
 
-        Frame(GuiGraphics graphics, Plan plan) {
+        Frame(GuiGraphics graphics, Plan plan, HudTransition transition) {
             this.graphics = graphics;
             this.plan = plan;
+            this.transition = transition;
         }
     }
 
@@ -147,13 +150,25 @@ public final class HudLayers {
     }
 
     public static void frame(GuiGraphics graphics, List<GuiLayerManager.NamedLayer> layers, Runnable render) {
-        HudLayout layout = HudRuntime.current();
+        HudTransition transition = HudTransition.frame();
+        if (transition != null && transition.metrics().scale() != Minecraft.getInstance().getWindow().getGuiScale()) {
+            ScaleRuntime.draw(graphics, transition.metrics(), () -> frame(graphics, layers, render, transition));
+            return;
+        }
+        if (transition == null) {
+            HudOpacity.release();
+        }
+        frame(graphics, layers, render, transition);
+    }
+
+    private static void frame(GuiGraphics graphics, List<GuiLayerManager.NamedLayer> layers, Runnable render, HudTransition transition) {
+        HudLayout layout = transition == null ? HudRuntime.current() : transition.layout();
         boolean editing = HudRuntime.editing();
         VISIBLE.clear();
         if (HudCapture.active()) {
             HudCapture.tick(Minecraft.getInstance());
         }
-        boolean inspecting = editing || HudCapture.active();
+        boolean inspecting = editing || HudCapture.active() || transition != null;
         if (!inspecting && !layout.active()) {
             clearPreviews(List.of());
             render.run();
@@ -181,11 +196,14 @@ public final class HudLayers {
         clearPreviews(editing && minecraft.screen instanceof ScaleAdjustmentScreen editor ? editor.hudPreviews() : List.of());
         Plan current = plan(layout, inspecting);
         Frame previous = frame;
-        frame = new Frame(graphics, current);
+        frame = new Frame(graphics, current, transition);
         try {
             prepare(minecraft, current);
             render.run();
             finish(current, graphics);
+            if (transition != null) {
+                transition.finish(STATES);
+            }
         } finally {
             frame = previous;
         }
@@ -308,17 +326,21 @@ public final class HudLayers {
     }
 
     private static void render(Layer layer, Runnable render) {
-        if (layer.hidden()) {
-            HudMeasurement.hide(frame.graphics, () -> draw(layer, render));
+        Plan current = frame.plan;
+        HudTransform transform = current.layout().transform(layer.id(), BOUNDS, width, height, current.transforms());
+        if (frame.transition != null) {
+            HudTransition.Appearance appearance = frame.transition.appearance(layer.id(), transform, BOUNDS, STATES);
+            HudMeasurement.opacity(frame.graphics, appearance.opacity(), () -> draw(layer, appearance.transform(), render));
+        } else if (layer.hidden()) {
+            HudMeasurement.hide(frame.graphics, () -> draw(layer, transform, render));
         } else {
-            draw(layer, render);
+            draw(layer, transform, render);
         }
     }
 
-    private static void draw(Layer layer, Runnable render) {
+    private static void draw(Layer layer, HudTransform transform, Runnable render) {
         String id = layer.id();
         Plan current = frame.plan;
-        HudTransform transform = current.layout().transform(id, BOUNDS, width, height, current.transforms());
         HudLayerBounds state = layer.bounds();
         boolean measuring = state != null && (current.inspecting() || !state.trusted());
         if (!measuring && layer.container() == null) {

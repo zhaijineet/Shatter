@@ -24,6 +24,13 @@ public final class HudProfiles {
     public static final int MAX_PROFILES = 64;
     public static final int MAX_RULES = 128;
     public static final int SLOT_COUNT = 10;
+    public static final int MIN_DURATION_MILLIS = 50;
+    public static final int MAX_DURATION_MILLIS = 1000;
+    public static final int DURATION_STEP_MILLIS = 50;
+    public static final int DEFAULT_DURATION_MILLIS = 250;
+
+    public enum Effect { NONE, FADE, SMOOTH }
+
     private static final System.Logger LOGGER = System.getLogger(HudProfiles.class.getName());
     private static final HudProfile FALLBACK = new HudProfile(new UUID(0, 0).toString(), "Default", HudLayout.DEFAULT, HudProfile.DEFAULT_MULTIPLIER);
     private static final HudConditions CONDITIONS = new HudConditions();
@@ -52,14 +59,15 @@ public final class HudProfiles {
             index = files.loadIndex();
             if (index == null) {
                 Entry initial = new Entry(FALLBACK.id(), UUID.randomUUID().toString(), FALLBACK.multiplier(), 1);
-                publishSnapshot(FALLBACK, new Index(1, List.of(initial), FALLBACK.id(), null, List.of(), 10));
+                publishSnapshot(FALLBACK, new Index(2, List.of(initial), FALLBACK.id(), FALLBACK.id(), List.of(), 0,
+                        false, Effect.NONE, DEFAULT_DURATION_MILLIS));
                 PROFILES.put(FALLBACK.id(), FALLBACK);
             } else {
                 for (Entry entry : index.profiles()) {
                     PROFILES.put(entry.id(), files.load(entry));
                 }
             }
-            current = profile(pinnedId() == null ? defaultId() : pinnedId());
+            current = get(automatic() ? defaultId() : pinnedId());
         } catch (IOException | RuntimeException failure) {
             PROFILES.clear();
             index = null;
@@ -79,7 +87,7 @@ public final class HudProfiles {
                     refreshed.put(profile.id(), new HudProfile(profile.id(), profile.name(), layout, profile.multiplier()));
                 }
                 PROFILES.putAll(refreshed);
-                current = profile(current.id());
+                current = get(current.id());
                 bindings = HudRule.defaults();
             } catch (RuntimeException failure) {
                 PROFILES.clear();
@@ -122,8 +130,32 @@ public final class HudProfiles {
         return rules().stream().anyMatch(Rule::enabled);
     }
 
+    public static boolean automatic() {
+        return writable() && index.automatic();
+    }
+
+    public static void setAutomatic(boolean automatic) {
+        requireWritable();
+        if (automatic != index.automatic()) {
+            update(index.withSelection(automatic, current.id()));
+        }
+    }
+
+    public static Effect effect() {
+        return writable() ? index.effect() : Effect.NONE;
+    }
+
+    public static int durationMillis() {
+        return writable() ? index.durationMillis() : DEFAULT_DURATION_MILLIS;
+    }
+
+    public static void setEffect(Effect effect, int durationMillis) {
+        requireWritable();
+        update(index.withEffect(effect, durationMillis));
+    }
+
     public static int debounce() {
-        return writable() ? index.debounce() : 10;
+        return writable() ? index.debounce() : 0;
     }
 
     public static int slot(String id) {
@@ -183,10 +215,16 @@ public final class HudProfiles {
         return entries.get(Math.floorMod(position + Integer.signum(direction), entries.size())).id();
     }
 
-    public static boolean tick(Minecraft minecraft, boolean editing) {
-        if (editing || pinnedId() != null || rules().isEmpty() || minecraft.player == null
+    @Nullable
+    public static Rule matchedRule() {
+        return matchedRule(Minecraft.getInstance());
+    }
+
+    @Nullable
+    private static Rule matchedRule(Minecraft minecraft) {
+        if (rules().isEmpty() || minecraft == null || minecraft.player == null
                 || minecraft.level == null || minecraft.gameMode == null) {
-            return tick(editing, null, false, false, "");
+            return null;
         }
         Type mode = switch (minecraft.gameMode.getPlayerMode()) {
             case SURVIVAL -> Type.SURVIVAL;
@@ -194,25 +232,38 @@ public final class HudProfiles {
             case ADVENTURE -> Type.ADVENTURE;
             case SPECTATOR -> Type.SPECTATOR;
         };
-        return tick(false, mode, minecraft.player.isPassenger(), minecraft.player.isInWater(),
+        return HudConditions.match(rules(), mode, minecraft.player.isPassenger(), minecraft.player.isInWater(),
                 minecraft.level.dimension().location().toString());
     }
 
+    public static boolean tick(Minecraft minecraft, boolean editing) {
+        boolean paused = editing || !automatic();
+        return applyMatch(paused, paused ? null : matchedRule(minecraft));
+    }
+
     static boolean tick(boolean editing, Type mode, boolean riding, boolean water, String dimension) {
-        if (editing || pinnedId() != null) {
+        return applyMatch(editing || !automatic(), HudConditions.match(rules(), mode, riding, water, dimension));
+    }
+
+    private static boolean applyMatch(boolean paused, @Nullable Rule rule) {
+        if (paused) {
             CONDITIONS.reset();
             return false;
         }
-        String target = HudConditions.choose(rules(), defaultId(), mode, riding, water, dimension);
+        String target = rule == null ? defaultId() : rule.profileId();
         if (!CONDITIONS.ready(current.id(), target, debounce())) {
             return false;
         }
-        current = profile(target);
+        current = get(target);
         return true;
     }
 
     public static boolean saveLayout(HudLayout layout) {
-        return saveCurrent(layout, current.multiplier());
+        return saveLayout(current.id(), layout);
+    }
+
+    public static boolean saveLayout(String id, HudLayout layout) {
+        return layout != null && saveMultipliers(Map.of(), id, layout);
     }
 
     public static boolean saveMultiplier(double multiplier) {
@@ -231,13 +282,17 @@ public final class HudProfiles {
      * 将整批缩放与可选的当前布局一次提交，失败时调用方可用原草稿重试。
      */
     public static boolean saveMultipliers(Map<String, Double> multipliers, @Nullable HudLayout layout) {
+        return saveMultipliers(multipliers, current.id(), layout);
+    }
+
+    public static boolean saveMultipliers(Map<String, Double> multipliers, String id, @Nullable HudLayout layout) {
         if (multipliers == null) {
             return false;
         }
         if (multipliers.isEmpty() && layout == null) {
             return true;
         }
-        if (!writable() || multipliers.size() > PROFILES.size()) {
+        if (!writable() || !PROFILES.containsKey(id) || multipliers.size() > PROFILES.size()) {
             return false;
         }
         try {
@@ -246,17 +301,17 @@ public final class HudProfiles {
                 if (change.getValue() == null || !PROFILES.containsKey(change.getKey())) {
                     return false;
                 }
-                HudProfile previous = profile(change.getKey());
+                HudProfile previous = get(change.getKey());
                 double multiplier = change.getValue();
                 if (previous.multiplier() != multiplier) {
                     changes.put(previous.id(), new HudProfile(previous.id(), previous.name(), previous.layout(), multiplier));
                 }
             }
             HudProfile snapshot = null;
-            if (layout != null && !layout.equals(current.layout())) {
-                double multiplier = changes.getOrDefault(current.id(), current).multiplier();
-                snapshot = new HudProfile(current.id(), current.name(), layout, multiplier);
-                changes.put(current.id(), snapshot);
+            HudProfile target = changes.getOrDefault(id, PROFILES.get(id));
+            if (layout != null && !layout.equals(target.layout())) {
+                snapshot = new HudProfile(id, target.name(), layout, target.multiplier());
+                changes.put(id, snapshot);
             }
             if (!changes.isEmpty()) {
                 writeChanges(changes, snapshot);
@@ -275,7 +330,7 @@ public final class HudProfiles {
             if (changed == null) {
                 return entry;
             }
-            files.verify(entry, profile(entry.id()));
+            files.verify(entry, get(entry.id()));
             String snapshotId = changed == snapshot ? UUID.randomUUID().toString() : entry.snapshotId();
             return new Entry(entry.id(), snapshotId, changed.multiplier(), entry.slot());
         });
@@ -288,7 +343,7 @@ public final class HudProfiles {
             files.discard(previous);
         }
         PROFILES.putAll(changes);
-        current = profile(current.id());
+        current = get(current.id());
     }
 
     public static HudProfile create(String name) {
@@ -296,7 +351,7 @@ public final class HudProfiles {
     }
 
     public static HudProfile copy(String id, String name) {
-        HudProfile source = profile(id);
+        HudProfile source = get(id);
         return create(name, source.layout(), source.multiplier());
     }
 
@@ -324,7 +379,7 @@ public final class HudProfiles {
 
     private static HudProfile replace(HudProfile updated) {
         requireWritable();
-        HudProfile previous = profile(updated.id());
+        HudProfile previous = get(updated.id());
         if (previous.equals(updated)) {
             return previous;
         }
@@ -334,12 +389,12 @@ public final class HudProfiles {
     }
 
     public static void rename(String id, String name) {
-        HudProfile profile = profile(id);
+        HudProfile profile = get(id);
         replace(new HudProfile(id, name, profile.layout(), profile.multiplier()));
     }
 
     public static void setMultiplier(String id, double multiplier) {
-        HudProfile profile = profile(id);
+        HudProfile profile = get(id);
         replace(new HudProfile(id, profile.name(), profile.layout(), multiplier));
     }
 
@@ -349,48 +404,51 @@ public final class HudProfiles {
             throw new IllegalStateException("Cannot delete the last HUD profile");
         }
         Entry removed = index.entry(id);
-        files.verify(removed, profile(id));
+        files.verify(removed, get(id));
         List<Entry> remaining = index.profiles().stream().filter(entry -> !entry.id().equals(id)).toList();
         List<Rule> rules = rules().stream().filter(rule -> !rule.profileId().equals(id)).toList();
-        update(new Index(1, remaining, defaultId().equals(id) ? remaining.getFirst().id() : defaultId(),
-                id.equals(pinnedId()) ? null : pinnedId(), rules, debounce()));
+        String fallback = defaultId().equals(id) ? remaining.getFirst().id() : defaultId();
+        update(new Index(index.version(), remaining, fallback, id.equals(pinnedId()) ? fallback : pinnedId(),
+                rules, debounce(), automatic(), effect(), durationMillis()));
         PROFILES.remove(id);
         if (current.id().equals(id)) {
-            current = profile(defaultId());
+            current = get(defaultId());
         }
         files.discard(removed.snapshotId());
     }
 
     public static void setDefault(String id) {
         requireWritable();
-        boolean usingDefault = pinnedId() == null && current.id().equals(defaultId());
-        update(new Index(1, index.profiles(), id, pinnedId(), rules(), debounce()));
-        if (usingDefault) {
-            current = profile(id);
-        }
+        update(index.withDefault(id));
     }
 
     public static boolean wouldChangeSelection(String id) {
-        return !id.equals(current.id()) || !id.equals(pinnedId()) && (hasEnabledRules() || !id.equals(defaultId()));
+        return !automatic() && !current.id().equals(id);
     }
 
     public static void use(String id) {
         if (id == null) {
             throw new IllegalArgumentException("Missing HUD profile");
         }
-        select(id);
+        if (!automatic()) {
+            select(id);
+        }
     }
 
-    public static void select(String id) {
+    public static void select(@Nullable String id) {
+        if (id == null) {
+            setAutomatic(true);
+            return;
+        }
         requireWritable();
-        HudProfile selected = profile(id == null ? defaultId() : id);
-        update(new Index(1, index.profiles(), defaultId(), id, rules(), debounce()));
+        HudProfile selected = get(id);
+        update(index.withSelection(false, id));
         current = selected;
     }
 
     public static void setRules(List<Rule> rules, int debounce) {
         requireWritable();
-        update(new Index(1, index.profiles(), defaultId(), pinnedId(), rules, debounce));
+        update(index.withRules(rules, debounce));
     }
 
     private static void update(Index updated) {
@@ -407,7 +465,7 @@ public final class HudProfiles {
         }
     }
 
-    private static HudProfile profile(String id) {
+    public static HudProfile get(String id) {
         if (!writable() && FALLBACK.id().equals(id)) {
             return FALLBACK;
         }
@@ -419,11 +477,11 @@ public final class HudProfiles {
     }
 
     public static Set<String> ids(String id) {
-        return HudLayoutJson.ids(profile(id).layout());
+        return HudLayoutJson.ids(get(id).layout());
     }
 
     public static Set<String> missing(String id) {
-        return missing(profile(id).layout());
+        return missing(get(id).layout());
     }
 
     private static Set<String> missing(HudLayout layout) {
@@ -433,7 +491,7 @@ public final class HudProfiles {
     }
 
     public static void clean(String id) {
-        HudProfile profile = profile(id);
+        HudProfile profile = get(id);
         Set<String> retained = new HashSet<>(ids(id));
         if (retained.removeAll(missing(id))) {
             replace(new HudProfile(id, profile.name(), HudLayoutJson.retain(profile.layout(), retained), profile.multiplier()));
@@ -441,15 +499,15 @@ public final class HudProfiles {
     }
 
     public static String exportJson(String id, Set<String> ids, boolean includeMultiplier) {
-        HudProfile profile = profile(id);
+        HudProfile profile = get(id);
         HudLayout layout = ids == null ? profile.layout() : HudLayoutJson.select(profile.layout(), ids);
         return HudProfileFiles.encode(profile.name(), layout, includeMultiplier ? profile.multiplier() : null);
     }
 
-    public static void exportFile(String json) {
+    public static boolean exportFile(String json, boolean overwrite) {
         requireWritable();
         HudProfileFiles.decode(json);
-        files.exportFile(json);
+        return files.exportFile(json, overwrite);
     }
 
     public static String importFile() {
@@ -472,7 +530,7 @@ public final class HudProfiles {
         Set<String> missing = missing(layout);
         Set<String> valid = new HashSet<>(HudLayoutJson.ids(layout));
         valid.removeAll(missing);
-        Set<String> conflicts = new HashSet<>(HudLayoutJson.explicitIds(profile(targetId).layout()));
+        Set<String> conflicts = new HashSet<>(HudLayoutJson.explicitIds(get(targetId).layout()));
         conflicts.retainAll(HudLayoutJson.explicitIds(layout));
         return new Preview(incoming.name(), layout, incoming.multiplier(), Set.copyOf(valid), missing, Set.copyOf(conflicts));
     }
@@ -480,7 +538,7 @@ public final class HudProfiles {
     public static HudProfile apply(Preview preview, String targetId, Mode mode, boolean removeMissing) {
         requireWritable();
         Objects.requireNonNull(mode);
-        HudProfile target = profile(targetId);
+        HudProfile target = get(targetId);
         HudLayout layout = preview.retained(removeMissing);
         double fallback = mode == Mode.NEW ? HudProfile.DEFAULT_MULTIPLIER : target.multiplier();
         double multiplier = preview.multiplier() == null ? fallback : preview.multiplier();

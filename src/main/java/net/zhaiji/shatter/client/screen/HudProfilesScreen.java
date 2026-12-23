@@ -8,6 +8,7 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.navigation.CommonInputs;
@@ -29,6 +30,7 @@ public final class HudProfilesScreen extends Screen {
     private final ScaleAdjustmentScreen parent;
     private final Deque<Runnable> pages = new ArrayDeque<>();
     private HudProfile selected;
+    private HudProfileList profileList;
     private Component heading;
     private Component hint;
     private Component notice;
@@ -98,6 +100,7 @@ public final class HudProfilesScreen extends Screen {
     @Override
     public void setFocused(@Nullable GuiEventListener listener) {
         if (this.getFocused() != listener) {
+            this.cancelListClick();
             this.actionKey = -1;
             if (this.getFocused() instanceof AbstractSelectionList<?> list) {
                 list.setFocused(null);
@@ -106,8 +109,16 @@ public final class HudProfilesScreen extends Screen {
         super.setFocused(listener);
     }
 
+    private void cancelListClick() {
+        if (this.getFocused() instanceof HudProfileList list) {
+            list.cancelClick();
+            this.setDragging(false);
+        }
+    }
+
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        this.cancelListClick();
         if (this.actionKey != -1) {
             return true;
         }
@@ -135,6 +146,7 @@ public final class HudProfilesScreen extends Screen {
     @Override
     public void tick() {
         if (!this.minecraft.isWindowActive()) {
+            this.cancelListClick();
             this.actionKey = -1;
             this.setDragging(false);
         }
@@ -148,6 +160,7 @@ public final class HudProfilesScreen extends Screen {
     @Override
     public void onClose() {
         if (this.pages.size() == 1) {
+            this.parent.syncProfile();
             this.minecraft.setScreen(this.parent);
         } else {
             this.pages.pop();
@@ -165,21 +178,27 @@ public final class HudProfilesScreen extends Screen {
     }
 
     void home(String id) {
+        if (!id.equals(this.selected.id())) {
+            this.profileList = null;
+        }
         this.selected = HudProfiles.all().stream().filter(profile -> profile.id().equals(id)).findFirst().orElse(HudProfiles.current());
         while (this.pages.size() > 1) {
             this.pages.pop();
         }
-        this.refresh();
+        if (this.minecraft != null && this.minecraft.screen == this) {
+            this.refresh();
+        }
     }
 
-    void guard(String affectedId, Runnable action) {
-        if (!this.parent.scaleChanged(affectedId)) {
+    void guard(HudProfile profile, @Nullable Double incomingScale, Runnable action) {
+        String affectedId = profile.id();
+        if (!this.scaleChanged(profile) || incomingScale != null && incomingScale == this.parent.profileMultiplier(profile)) {
             action.run();
             return;
         }
         this.open(() -> {
             this.form(3);
-            this.header(text("draft.title"), text("draft.hint", this.parent.scaleScope(affectedId)));
+            this.header(text("draft.title"), text("draft.hint", ScaleLabels.text("profile_scale", this.parent.scaleChange(profile))));
             this.button(2, 0, 1, text("draft.save"), () -> {
                 if (!this.parent.saveScaleDraft(affectedId)) {
                     this.notice(text("draft.failed"));
@@ -189,7 +208,10 @@ public final class HudProfilesScreen extends Screen {
             });
             this.button(1, 0, 1, text("draft.discard"), action);
             if (affectedId.equals(HudProfiles.current().id())) {
-                this.button(0, 0, 1, text("draft.continue"), () -> this.minecraft.setScreen(this.parent));
+                this.button(0, 0, 1, text("draft.continue"), () -> {
+                    this.parent.syncProfile();
+                    this.minecraft.setScreen(this.parent);
+                });
             } else {
                 this.button(0, 0, 1, text("draft.back"), () -> this.home(affectedId));
             }
@@ -200,11 +222,7 @@ public final class HudProfilesScreen extends Screen {
         if (scaleReplaced) {
             this.parent.profilesModified(id);
         }
-        if (id.equals(HudProfiles.current().id())) {
-            this.parent.profilesApplied();
-        } else {
-            this.home(id);
-        }
+        this.home(id);
     }
 
     void header(Component heading, Component hint) {
@@ -246,6 +264,14 @@ public final class HudProfilesScreen extends Screen {
 
     private int left(int column, int columns) {
         return (this.width - this.panelWidth) / 2 + (this.panelWidth + 4) * column / columns;
+    }
+
+    void widget(AbstractWidget widget) {
+        this.addRenderableWidget(widget);
+    }
+
+    void draw(Renderable renderable) {
+        this.addRenderableOnly(renderable);
     }
 
     HudProfileList list(int footerRows) {
@@ -290,20 +316,12 @@ public final class HudProfilesScreen extends Screen {
     EditBox input(int row, Component label, String value, int length, Consumer<String> change) {
         this.addRenderableOnly((graphics, mouseX, mouseY, partialTick) -> AbstractWidget.renderScrollingString(graphics, this.font,
                 label, this.left(0, 1), this.top(row), this.left(1, 3) - 5, this.top(row) + this.stride - 4, 0xFFFFFF));
-        return this.inputField(row, label, value, length, change);
-    }
-
-    EditBox inputField(int row, Component label, String value, int length, Consumer<String> change) {
         int left = this.left(1, 3);
         EditBox input = this.addRenderableWidget(new EditBox(this.font, left, this.top(row), this.left(1, 1) - left - 4, this.stride - 4, label));
         input.setMaxLength(length);
         input.setValue(value);
         input.setResponder(change);
         return input;
-    }
-
-    void submitOnEnter(Button button) {
-        this.inputSubmit = button;
     }
 
     void prompt(Component heading, Component label, Component hint, String value, int length, Consumer<String> submit) {
@@ -355,47 +373,70 @@ public final class HudProfilesScreen extends Screen {
     private void profiles() {
         List<HudProfile> profiles = HudProfiles.all();
         boolean writable = HudProfiles.writable();
-        String pinned = HudProfiles.pinnedId();
-        boolean automatic = HudProfiles.hasEnabledRules();
-        boolean paused = automatic && pinned != null;
-        String status = paused ? "pinned" : automatic ? "automatic" : "active";
-        this.header(this.title, writable ? text(status, name(HudProfiles.current())) : text("readonly"));
+        boolean automatic = HudProfiles.automatic();
+        this.header(this.title, writable ? this.status(automatic) : text("readonly"));
         HudProfileList list = this.list(3);
         for (HudProfile profile : profiles) {
             MutableComponent label = name(profile).copy();
             if (profile.id().equals(HudProfiles.current().id())) {
                 label.append(text("current").withStyle(ChatFormatting.GREEN));
             }
-            if (profile.id().equals(HudProfiles.defaultId())) {
+            if (automatic && profile.id().equals(HudProfiles.defaultId())) {
                 label.append(text("fallback").withStyle(ChatFormatting.YELLOW));
             }
             int slot = HudProfiles.slot(profile.id());
             Component multiplier = this.profileScale(profile);
             Component detail = slot < 0 ? multiplier : text("slot.detail", slot, multiplier);
-            list.add(label, this.profileSummary(profile), detail);
+            list.add(label, this.scaleChanged(profile) ? this.profileSummary(profile) : null, detail);
         }
-        Button use = this.button(2, 0, paused ? 2 : 1, text(automatic ? "pin" : "use"), () -> this.select(this.selected.id()));
-        if (paused) {
-            this.button(2, 1, 2, text("auto"), () -> this.select(null));
-        }
+        Button mode = this.button(2, 0, 2, text(automatic ? "mode.automatic" : "mode.manual"), () -> {
+            HudProfiles.setAutomatic(!automatic);
+            this.parent.syncProfile();
+            this.refresh();
+        });
+        mode.active = writable;
+        mode.setTooltip(Tooltip.create(text(automatic ? "mode.automatic_hint" : "mode.manual_hint")));
+        Button apply = this.button(2, 1, 2, text(automatic ? "edit_selected" : "use"), automatic ? this::editSelected : this::useSelected);
         this.createButton(1, 3, "new");
         this.button(1, 1, 3, text("import"), () -> new HudProfileShare(this, this.selected).importSource()).active = writable;
         this.button(1, 2, 3, text("manage"), () -> this.open(this::manage));
-        this.button(0, 0, 2, text("rules"), () -> this.open(new HudProfileRules(this, this.selected)::show)).active = writable;
-        this.button(0, 1, 2, CommonComponents.GUI_BACK, this::onClose);
+        int columns = automatic ? 3 : 2;
+        if (automatic) {
+            this.button(0, 0, columns, text("rules"), () -> this.open(new HudProfileRules(this, this.selected)::show)).active = writable;
+        }
+        this.button(0, columns - 2, columns, text("effects"), () -> this.open(new HudProfileEffects(this)::show)).active = writable;
+        this.button(0, columns - 1, columns, CommonComponents.GUI_BACK, this::onClose);
+        list.onDoubleClick(() -> apply);
         list.onSelect(profiles.indexOf(this.selected), index -> {
             this.selected = profiles.get(index);
-            use.active = writable && HudProfiles.wouldChangeSelection(this.selected.id());
+            apply.active = writable && (automatic || HudProfiles.wouldChangeSelection(this.selected.id()));
         });
+        if (this.profileList != null) {
+            list.setScrollAmount(this.profileList.getScrollAmount());
+        }
+        this.profileList = list;
     }
 
-    private void select(@Nullable String id) {
-        if (id == null) {
-            HudProfiles.select(null);
-        } else {
-            HudProfiles.use(id);
+    private Component status(boolean automatic) {
+        HudProfile current = HudProfiles.current();
+        if (!automatic) {
+            return text("active", name(current));
         }
-        this.parent.profilesApplied();
+        var rule = HudProfiles.matchedRule();
+        if (rule != null && rule.profileId().equals(current.id())) {
+            return text("matched", name(current), HudProfileRules.condition(rule));
+        }
+        return text("automatic", name(current));
+    }
+
+    private void useSelected() {
+        HudProfiles.use(this.selected.id());
+        this.parent.syncProfile();
+        this.refresh();
+    }
+
+    private void editSelected() {
+        this.parent.editProfile(this, this.selected.id());
     }
 
     private void createButton(int row, int columns, String operation) {
@@ -413,11 +454,20 @@ public final class HudProfilesScreen extends Screen {
         String id = this.selected.id();
         boolean writable = HudProfiles.writable();
         boolean missing = !HudProfiles.missing(id).isEmpty();
-        this.form(4);
+        boolean automatic = HudProfiles.automatic();
+        this.form(automatic ? 5 : 4);
         this.header(text("manage"), this.profileSummary(this.selected));
+        if (automatic) {
+            Button fallback = this.button(4, 0, 1, text("default"), () -> {
+                HudProfiles.setDefault(id);
+                this.refresh();
+            });
+            fallback.active = writable && !id.equals(HudProfiles.defaultId());
+            fallback.setTooltip(Tooltip.create(text("default_hint")));
+        }
         this.createButton(3, 2, "copy");
         this.button(3, 1, 2, text("rename"), () -> this.editName("rename")).active = writable;
-        this.button(2, 0, 2, text("default"), this::setDefault).active = writable && !id.equals(HudProfiles.defaultId());
+        this.button(2, 0, 2, text("edit_layout"), this::editSelected).active = writable;
         int slot = HudProfiles.slot(id);
         this.button(2, 1, 2, text("slot", slot < 0 ? text("slot.none") : slot),
                 () -> this.open(new HudProfileSlots(this, this.selected)::show)).active = writable;
@@ -429,43 +479,19 @@ public final class HudProfilesScreen extends Screen {
         this.button(0, 1, 2, CommonComponents.GUI_BACK, this::onClose);
     }
 
-    private void setDefault() {
-        String id = this.selected.id();
-        String current = HudProfiles.current().id();
-        HudProfiles.setDefault(id);
-        if (!current.equals(HudProfiles.current().id())) {
-            this.parent.profilesApplied();
-        } else {
-            this.home(id);
-        }
-    }
-
     private void editName(String operation) {
         String id = this.selected.id();
         boolean create = operation.equals("new");
-        Component hint = Component.empty();
-        if (create) {
-            hint = text(HudProfiles.hasEnabledRules() ? "new_pin_hint" : "new_hint");
-        } else if (operation.equals("copy") && this.scaleChanged(this.selected)) {
-            hint = text("copy.saved_scale", scale(this.selected.multiplier()));
-        }
+        Component hint = operation.equals("copy") && this.scaleChanged(this.selected)
+                ? text("copy.saved_scale", scale(this.selected.multiplier())) : Component.empty();
         this.prompt(text(operation), text("label"), hint, create ? "" : this.selected.name(), 32, name -> {
             if (create) {
-                HudProfile created = HudProfiles.create(name);
-                try {
-                    HudProfiles.use(created.id());
-                } catch (IllegalStateException exception) {
-                    this.home(created.id());
-                    this.notice(text("created"));
-                    return;
-                }
-                this.parent.profilesApplied();
+                this.home(HudProfiles.create(name).id());
             } else if (operation.equals("rename")) {
                 HudProfiles.rename(id, name);
                 this.home(id);
             } else {
                 this.home(HudProfiles.copy(id, name).id());
-                this.notice(text("copy.done"));
             }
         });
     }
@@ -473,15 +499,10 @@ public final class HudProfilesScreen extends Screen {
     private void delete() {
         String id = this.selected.id();
         long rules = HudProfiles.rules().stream().filter(rule -> rule.profileId().equals(id)).count();
-        this.confirm(text("delete"), text("delete_hint", name(this.selected), rules), () -> this.guard(id, () -> {
-            boolean active = id.equals(HudProfiles.current().id());
+        this.confirm(text("delete"), text("delete_hint", name(this.selected), rules), () -> this.guard(this.selected, null, () -> {
             HudProfiles.delete(id);
             this.parent.profilesModified(id);
-            if (active) {
-                this.parent.profilesApplied();
-            } else {
-                this.home(HudProfiles.current().id());
-            }
+            this.home(HudProfiles.current().id());
         }));
     }
 }

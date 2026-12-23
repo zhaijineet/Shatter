@@ -33,6 +33,7 @@ final class HudBindingTests {
         scaleLimits();
         fullAdjustment();
         groupTarget();
+        dissolveFollowers();
         resetSelection();
         pendingBounds();
         changingBounds();
@@ -365,6 +366,44 @@ final class HudBindingTests {
         HudLayout following = SPACE.link(grouped, List.of(group), METER, Link.FOLLOW);
         HudSpace missing = new HudSpace(Map.of(TARGET, SPACE.bounds().get(TARGET), CHILD, SPACE.bounds().get(CHILD)), 320, 240);
         equal(missing.box(following, CHILD), SPACE.box(grouped, CHILD));
+    }
+
+    private static void dissolveFollowers() {
+        HudLayout grouped = SPACE.link(HudLayout.DEFAULT, List.of(CHILD), TARGET, Link.GROUP);
+        String group = grouped.root(TARGET);
+        HudLayout scaled = grouped.update(Map.of(METER, HudRule.DEFAULT.scale(1.25), LABEL, HudRule.DEFAULT.scale(0.75)));
+        HudLayout full = SPACE.link(scaled, List.of(METER), group, Link.FULL);
+        HudLayout both = SPACE.link(full, List.of(LABEL), group, Link.FOLLOW);
+        HudLayout moved = SPACE.resize(SPACE.move(both, List.of(group), 13, -9), List.of(group), 1.5);
+        HudLayout hidden = moved.toggleHidden(List.of(group));
+        HudLayout locked = hidden.toggleLock(LABEL);
+        check(!locked.locked(group) && HudGroups.hasLockedFollower(locked, group));
+        check(HudGroups.dissolve(SPACE, locked, group) == locked);
+        check(!HudGroups.hasLockedFollower(hidden, group));
+        HudLayout separate = HudGroups.dissolve(SPACE, hidden, group);
+        check(separate.explicitlyHidden(METER) && !separate.hidden(LABEL));
+        check(HudGroups.dissolve(SPACE, hidden.toggleHidden(List.of(LABEL)), group).explicitlyHidden(LABEL));
+        for (String id : SPACE.bounds().keySet()) {
+            check(separate.rule(id).link() == Link.NONE && separate.hidden(id) == hidden.hidden(id));
+            equal(SPACE.box(separate, id), SPACE.box(hidden, id));
+        }
+        check(separate.equals(roundTrip(separate)));
+        HudHistory history = new HudHistory(hidden);
+        history.change(separate, "", 1);
+        history.undo();
+        check(history.current().equals(hidden) && !history.canUndo());
+        history.redo();
+        check(history.current().equals(separate));
+
+        HudLayout chained = SPACE.link(full, List.of(LABEL), METER, Link.FULL).toggleHidden(List.of(group));
+        HudLayout detached = HudGroups.dissolve(SPACE, chained, group);
+        check(detached.rule(LABEL).equals(chained.rule(LABEL)) && detached.hidden(LABEL) && !detached.explicitlyHidden(LABEL));
+        check(!detached.toggleHidden(List.of(METER)).hidden(LABEL));
+        HudLayout attached = SPACE.link(grouped, List.of(LABEL), TARGET, Link.FOLLOW).toggleLock(LABEL);
+        check(!HudGroups.hasLockedFollower(attached, group));
+        HudLayout ungrouped = HudGroups.dissolve(SPACE, attached, group);
+        check(ungrouped.members(group).isEmpty() && ungrouped.rule(LABEL).equals(attached.rule(LABEL)));
+        equal(SPACE.box(ungrouped, LABEL), SPACE.box(attached, LABEL));
     }
 
     private static void resetSelection() {

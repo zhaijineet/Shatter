@@ -100,6 +100,16 @@ public final class HudMeasurement {
         }
     }
 
+    static void opacity(GuiGraphics graphics, double opacity, Runnable render) {
+        if (opacity <= 0) {
+            hide(graphics, render);
+        } else if (opacity >= 1) {
+            render.run();
+        } else {
+            HudOpacity.draw(graphics, opacity, render);
+        }
+    }
+
     public static void hide(GuiGraphics graphics, Runnable render) {
         // 空裁剪保留图层回调和布局计算，前后分别提交批次，避免裁掉相邻图层。
         graphics.flush();

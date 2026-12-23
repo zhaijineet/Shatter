@@ -38,6 +38,7 @@ final class HudCanvas {
     private final HudSnap snap = new HudSnap();
     private HudLayout pending;
     private Gesture gesture;
+    private boolean dragStarted;
     private HudBox marquee;
     private double pointerX;
     private double pointerY;
@@ -47,7 +48,7 @@ final class HudCanvas {
     private double clickY;
 
     private record Gesture(double startX, double startY, double ratio, HudLayout initial, HudSpace space,
-                           List<String> moving, List<HudBox> targets, HudBox range, boolean additive, Corner corner) {}
+                           List<String> moving, List<HudBox> targets, HudBox range, String target, boolean additive, Corner corner) {}
 
     private record Handle(Corner corner, int column, int row) {
         double distance(double mouseX, double mouseY) {
@@ -76,6 +77,7 @@ final class HudCanvas {
     void cancel() {
         pending = null;
         gesture = null;
+        dragStarted = false;
         marquee = null;
         snap.clear();
     }
@@ -205,7 +207,7 @@ final class HudCanvas {
         HudBox selection = space.resizeBounds(initial, selected);
         Corner corner = hitHandle(handles(selection, ratio), mouseX, mouseY);
         if (corner != null) {
-            gesture = new Gesture(mouseX, mouseY, ratio, initial, space, selected, List.of(), selection, false, corner);
+            gesture = new Gesture(mouseX, mouseY, ratio, initial, space, selected, List.of(), selection, "", false, corner);
             return;
         }
         String target = hit(space, mouseX, mouseY, ratio, HitMode.SELECT);
@@ -220,19 +222,28 @@ final class HudCanvas {
             }
             return;
         }
-        if (!target.isEmpty()) {
-            if (additive || !editor.controls(target)) {
-                editor.select(target, additive);
-            }
-            if (!editor.controls(target) || initial.rule(target).link() == Link.FULL) {
-                return;
-            }
+        if (target.isEmpty()) {
+            gesture = new Gesture(mouseX, mouseY, ratio, initial, space, List.of(), List.of(), null, target, additive, null);
+            return;
         }
-        List<String> moving = target.isEmpty() ? List.of() : editor.movable();
+        if (additive || !editor.controls(target)) {
+            editor.select(target, additive);
+        }
+        if (!editor.controls(target)) {
+            return;
+        }
+        if (initial.rule(target).link() == Link.FULL && !editor.adjustableSelection().contains(initial.root(target))) {
+            // 允许松开时单选叠层，但不能借它拖走选区中无关的元素。
+            if (!additive && editor.selection().size() > 1) {
+                gesture = new Gesture(mouseX, mouseY, ratio, initial, space, List.of(), List.of(), null, target, false, null);
+            }
+            return;
+        }
+        List<String> moving = editor.movable();
         if (moving.size() == 1 && moving.getFirst().equals(target)) {
             HudBox placeholder = placeholder(space, initial, target);
             if (placeholder != null) {
-                gesture = new Gesture(mouseX, mouseY, ratio, initial, space, moving, List.of(), placeholder, false, null);
+                gesture = new Gesture(mouseX, mouseY, ratio, initial, space, moving, List.of(), placeholder, target, additive, null);
                 return;
             }
         }
@@ -253,20 +264,23 @@ final class HudCanvas {
                 targets.add(box);
             }
         }
-        gesture = new Gesture(mouseX, mouseY, ratio, initial, space, moving, targets, range, additive, null);
+        gesture = new Gesture(mouseX, mouseY, ratio, initial, space, moving, targets, range, target, additive, null);
     }
 
     void drag(double mouseX, double mouseY) {
         double horizontal = mouseX - gesture.startX();
         double vertical = mouseY - gesture.startY();
-        if (Math.hypot(horizontal, vertical) < 2 && pending == null && marquee == null) {
+        if (!dragStarted && Math.hypot(horizontal, vertical) < 2) {
             return;
         }
+        dragStarted = true;
         pointerX = mouseX;
         pointerY = mouseY;
         if (gesture.range() == null) {
-            marquee = new HudBox(Math.min(mouseX, gesture.startX()), Math.min(mouseY, gesture.startY()),
-                    Math.max(mouseX, gesture.startX()), Math.max(mouseY, gesture.startY()));
+            if (gesture.target().isEmpty()) {
+                marquee = new HudBox(Math.min(mouseX, gesture.startX()), Math.min(mouseY, gesture.startY()),
+                        Math.max(mouseX, gesture.startX()), Math.max(mouseY, gesture.startY()));
+            }
             return;
         }
         if (gesture.corner() != null) {
@@ -308,26 +322,52 @@ final class HudCanvas {
                 targets.add(root);
             }
         }
-        return targets;
+        return marqueeSelection(gesture.initial(), gesture.additive() ? editor.selection() : List.of(), targets);
+    }
+
+    static Set<String> marqueeSelection(HudLayout layout, List<String> previous, Set<String> hits) {
+        Set<String> selection = new LinkedHashSet<>(previous);
+        selection.addAll(hits);
+        selection.removeIf(id -> !previous.contains(id) && coveredByParent(layout, id, selection));
+        return selection;
+    }
+
+    private static boolean coveredByParent(HudLayout layout, String id, Set<String> selection) {
+        if (layout.rule(id).link() != Link.FULL) {
+            return false;
+        }
+        // 只沿生效的完全跟随链查找，遇到位置跟随或暂停的关系就停止。
+        String root = layout.root(id);
+        while (!id.equals(root)) {
+            id = layout.rule(id).parent();
+            if (selection.contains(id)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void finish(double mouseX, double mouseY) {
         drag(mouseX, mouseY);
         if (pending != null) {
-            editor.change(pending);
-        } else if (!gesture.additive() && gesture.corner() == null && gesture.moving().size() == 1 && HudLayout.isGroup(gesture.moving().getFirst())) {
-            lastClick = gesture.moving().getFirst();
-            clickTime = Util.getMillis();
-            clickX = mouseX;
-            clickY = mouseY;
-        } else if (gesture.range() == null) {
-            if (!gesture.additive()) {
-                editor.clear();
+            editor.change(pending, gesture.corner() != null ? "scale" : "move", gesture.moving());
+        } else if (marquee != null) {
+            List<String> selection = List.copyOf(marqueeTargets());
+            if (!selection.equals(editor.selection())) {
+                editor.setSelection(selection);
             }
-            for (String root : marqueeTargets()) {
-                if (!editor.selected(root)) {
-                    editor.select(root, true);
-                }
+        } else if (!dragStarted && !gesture.additive() && gesture.corner() == null) {
+            String target = gesture.target();
+            if (target.isEmpty()) {
+                editor.clear();
+            } else if (editor.selection().size() > 1) {
+                editor.select(target, false);
+            }
+            if (HudLayout.isGroup(target)) {
+                lastClick = target;
+                clickTime = Util.getMillis();
+                clickX = mouseX;
+                clickY = mouseY;
             }
         }
         cancel();
@@ -389,7 +429,7 @@ final class HudCanvas {
                 drawLock(graphics, column, row);
             }
             boolean highlighted = marquee == null ? selected || linked || id.equals(hover)
-                    : !locked && (candidates.contains(id) || gesture.additive() && selected);
+                    : !locked && candidates.contains(id);
             if (highlighted) {
                 if (selected && range != null && box.equals(range)) {
                     continue;

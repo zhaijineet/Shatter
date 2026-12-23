@@ -81,7 +81,8 @@ final class HudProfileShare {
         Button none = this.screen.button(2, 1, 2, text("export.none"), () -> list.selectMatches(false));
         list.populate(this.profile.layout(), ids, this.selected, () -> {
             this.screen.header(text("export.title", name(this.profile), this.selected.size(), ids.size()), text("export.hint"));
-            all.active = none.active = list.hasMatches();
+            all.active = list.canSelectMatches(true);
+            none.active = list.canSelectMatches(false);
             all.setMessage(text(this.query.isBlank() ? "export.all" : "export.all_matches"));
             none.setMessage(text(this.query.isBlank() ? "export.none" : "export.no_matches"));
         });
@@ -101,16 +102,22 @@ final class HudProfileShare {
             this.screen.notice(text("export.dependency"));
             return;
         }
-        if (file) {
-            this.screen.confirm(text("export.file"), text("export.overwrite"), () -> {
-                HudProfiles.exportFile(json);
-                this.screen.home(this.profile.id());
-                this.screen.notice(text("export.saved"));
-            });
-        } else {
+        if (!file) {
             Minecraft.getInstance().keyboardHandler.setClipboard(json);
             this.screen.notice(text("export.copied"));
+        } else if (HudProfiles.exportFile(json, false)) {
+            this.exported();
+        } else {
+            this.screen.confirm(text("export.file"), text("export.overwrite"), () -> {
+                HudProfiles.exportFile(json, true);
+                this.exported();
+            });
         }
+    }
+
+    private void exported() {
+        this.screen.home(this.profile.id());
+        this.screen.notice(text("export.saved"));
     }
 
     void importSource() {
@@ -142,18 +149,22 @@ final class HudProfileShare {
     }
 
     private void preview(Preview preview) {
-        HudProfileList list = this.screen.list(3);
+        boolean hasMissing = !preview.missing().isEmpty();
+        int modeRow = hasMissing ? 2 : 1;
+        HudProfileList list = this.screen.list(modeRow + 1);
         this.screen.button(0, 0, 2, CommonComponents.GUI_CANCEL, this.screen::onClose);
         Button apply = this.screen.button(0, 1, 2, modeLabel(this.mode), () -> this.confirm(preview));
-        this.screen.cycle(2, text("import.mode"), CycleButton.<Mode>builder(HudProfileShare::modeLabel)
+        this.screen.cycle(modeRow, text("import.mode"), CycleButton.<Mode>builder(HudProfileShare::modeLabel)
                 .withValues(Mode.values()).withInitialValue(this.mode), mode -> {
             this.mode = mode;
             this.updatePreview(preview, list, apply);
         });
-        this.screen.cycle(1, text("import.remove"), CycleButton.onOffBuilder(this.removeMissing), remove -> {
-            this.removeMissing = remove;
-            this.updatePreview(preview, list, apply);
-        }).active = !preview.missing().isEmpty();
+        if (hasMissing) {
+            this.screen.cycle(1, text("import.remove"), CycleButton.onOffBuilder(this.removeMissing), remove -> {
+                this.removeMissing = remove;
+                this.updatePreview(preview, list, apply);
+            });
+        }
         this.updatePreview(preview, list, apply);
     }
 
@@ -247,8 +258,16 @@ final class HudProfileShare {
     }
 
     private Component settings(Preview preview) {
-        Component multiplier = preview.multiplier() != null ? scale(preview.multiplier())
-                : this.mode == Mode.NEW ? scale(HudProfile.DEFAULT_MULTIPLIER) : text("import.keep_scale");
+        Component multiplier;
+        if (this.mode == Mode.NEW) {
+            multiplier = scale(preview.multiplier() == null ? HudProfile.DEFAULT_MULTIPLIER : preview.multiplier());
+        } else if (preview.multiplier() == null) {
+            multiplier = text("import.keep_scale");
+        } else if (preview.multiplier() == this.profile.multiplier()) {
+            multiplier = scale(preview.multiplier());
+        } else {
+            multiplier = scale(this.profile.multiplier()).copy().append(" → ").append(scale(preview.multiplier()));
+        }
         return this.mode == Mode.MERGE ? text("import.merge_settings", multiplier)
                 : text("import.settings", CommonComponents.optionStatus(preview.layout().snapping()), multiplier);
     }
@@ -262,7 +281,7 @@ final class HudProfileShare {
             if (preview.multiplier() == null) {
                 this.apply(preview);
             } else {
-                this.screen.guard(this.profile.id(), () -> this.apply(preview));
+                this.screen.guard(this.profile, preview.multiplier(), () -> this.apply(preview));
             }
         });
     }

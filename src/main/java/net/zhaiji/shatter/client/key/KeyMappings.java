@@ -4,8 +4,6 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.components.MultiLineEditBox;
-import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
@@ -14,6 +12,8 @@ import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.neoforged.neoforge.client.settings.IKeyConflictContext;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.client.settings.KeyModifier;
+import net.zhaiji.shatter.client.scale.ScreenInput;
+import net.zhaiji.shatter.client.screen.HudProfilesScreen;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
 import org.lwjgl.glfw.GLFW;
 
@@ -147,17 +147,27 @@ public class KeyMappings {
         return (modifiers & mask) != 0 || modifier.isActive(null);
     }
 
-    public static boolean acceptsShortcut(Screen screen) {
-        if (screen instanceof KeyBindsScreen || screen instanceof BookEditScreen || screen instanceof AbstractSignEditScreen) {
+    private static boolean protectedScreen(Screen screen) {
+        return screen instanceof KeyBindsScreen || screen instanceof BookEditScreen || screen instanceof AbstractSignEditScreen
+                || screen instanceof ScaleAdjustmentScreen || screen instanceof HudProfilesScreen;
+    }
+
+    private static boolean functionKey(int keyCode) {
+        return keyCode >= GLFW.GLFW_KEY_F1 && keyCode <= GLFW.GLFW_KEY_F25;
+    }
+
+    public static boolean matchesInputShortcut(Screen screen, int keyCode, int modifiers) {
+        return functionKey(keyCode) && !protectedScreen(screen)
+                && matches(OPEN_SCALE_SCREEN, InputConstants.Type.KEYSYM.getOrCreate(keyCode), modifiers)
+                && ScreenInput.focused(screen) instanceof EditBox input && input.canConsumeInput();
+    }
+
+    public static boolean acceptsShortcut(Screen screen, InputConstants.Key key) {
+        if (protectedScreen(screen)) {
             return false;
         }
-        GuiEventListener focused = screen;
-        while (focused instanceof ContainerEventHandler container && container.getFocused() != null) {
-            focused = container.getFocused();
-        }
-        if (focused instanceof EditBox || focused instanceof MultiLineEditBox) {
-            return false;
-        }
-        return screen.children().stream().noneMatch(child -> child instanceof EditBox input && input.canConsumeInput());
+        GuiEventListener focused = ScreenInput.focused(screen);
+        return focused == null || focused instanceof EditBox input && input.canConsumeInput()
+                && key.getType() == InputConstants.Type.KEYSYM && functionKey(key.getValue());
     }
 }

@@ -40,6 +40,7 @@ final class HudProfileSlots {
         this.screen.button(0, 0, 3, CommonComponents.GUI_CANCEL, this.screen::onClose);
         this.screen.button(0, 1, 3, text("slot.clear"), () -> this.assign(-1)).active = this.current >= 0;
         Button apply = this.screen.button(0, 2, 3, text("slot.assign"), () -> this.assign(this.selection));
+        list.onDoubleClick(() -> HudProfiles.slotId(this.selection) == null ? apply : null);
         list.onSelect(this.selection == 0 ? HudProfiles.SLOT_COUNT - 1 : this.selection - 1, index -> {
             this.selection = (index + 1) % HudProfiles.SLOT_COUNT;
             boolean occupied = this.selection != this.current && HudProfiles.slotId(this.selection) != null;

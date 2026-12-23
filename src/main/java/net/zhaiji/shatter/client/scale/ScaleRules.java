@@ -84,6 +84,10 @@ public final class ScaleRules {
         return new ScaleDraft(identity(parent), rules, multiplier(ShatterClientConfig.GUI_SCALE), hudMultiplier(), guiSize, hudSize());
     }
 
+    public static ScaleDraft hudDraft(int guiSize, int hudSize, double hudMultiplier) {
+        return new ScaleDraft(ScreenIdentity.HUD, rules, multiplier(ShatterClientConfig.GUI_SCALE), hudMultiplier, guiSize, hudSize);
+    }
+
     public static String match(Screen screen) {
         return rules.match(identity(screen), null);
     }
@@ -102,8 +106,8 @@ public final class ScaleRules {
         return !draft.targets().contains("hud") && save(draft.changes());
     }
 
-    public static boolean saveLayout(HudLayout layout) {
-        return ShatterClientConfig.SPEC.isLoaded() && HudProfiles.saveLayout(layout);
+    public static boolean saveLayout(String id, HudLayout layout) {
+        return ShatterClientConfig.SPEC.isLoaded() && HudProfiles.saveLayout(id, layout);
     }
 
     public static void save(String key, Double multiplier) {

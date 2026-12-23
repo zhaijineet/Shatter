@@ -77,8 +77,8 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
         this.changed.run();
     }
 
-    boolean hasMatches() {
-        return !this.matches.isEmpty();
+    boolean canSelectMatches(boolean select) {
+        return this.matches.stream().anyMatch(id -> this.checked.contains(id) != select);
     }
 
     void selectMatches(boolean select) {

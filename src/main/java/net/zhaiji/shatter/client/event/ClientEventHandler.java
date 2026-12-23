@@ -15,6 +15,7 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.zhaiji.shatter.Shatter;
 import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudProfiles;
+import net.zhaiji.shatter.client.hud.HudTransition;
 import net.zhaiji.shatter.client.key.KeyMappings;
 import net.zhaiji.shatter.client.scale.ScaleRules;
 import net.zhaiji.shatter.client.scale.ScaleRuntime;
@@ -46,9 +47,15 @@ public class ClientEventHandler {
         if (!ShatterClientConfig.SPEC.isLoaded()) {
             return;
         }
-        if (HudProfiles.tick(minecraft, ScaleRuntime.editing(minecraft)) || refreshRequested) {
+        var previous = HudProfiles.current();
+        boolean switched = HudProfiles.tick(minecraft, ScaleRuntime.editing(minecraft));
+        if (switched || refreshRequested) {
+            boolean animate = switched && !refreshRequested;
             ScaleRules.initializeHud(minecraft.options.guiScale().get());
             refresh(minecraft);
+            if (animate) {
+                HudTransition.switched(previous);
+            }
         }
     }
 
@@ -91,6 +98,10 @@ public class ClientEventHandler {
         }
     }
 
+    public static boolean openFromInput(Screen screen, int keyCode, int modifiers) {
+        return KeyMappings.matchesInputShortcut(screen, keyCode, modifiers) && ScaleAdjustmentScreen.open(screen);
+    }
+
     private static boolean toggleWithShortcut(InputConstants.Key key, int modifiers) {
         if (!KeyMappings.matches(KeyMappings.OPEN_SCALE_SCREEN, key, modifiers)) {
             return switchProfile(key, modifiers);
@@ -103,7 +114,7 @@ public class ClientEventHandler {
             editor.cancel();
             return true;
         }
-        if (screen != null && !KeyMappings.acceptsShortcut(screen)) {
+        if (screen != null && !KeyMappings.acceptsShortcut(screen, key)) {
             return false;
         }
         return ScaleAdjustmentScreen.open(screen);
@@ -134,11 +145,17 @@ public class ClientEventHandler {
                 return true;
             }
         }
+        if (HudProfiles.automatic()) {
+            minecraft.player.displayClientMessage(Component.translatable("shatter.profiles.manual_required"), true);
+            return true;
+        }
         if (!HudProfiles.wouldChangeSelection(target)) {
             return true;
         }
         try {
+            var previous = HudProfiles.current();
             HudProfiles.use(target);
+            HudTransition.switched(previous);
             Component name = HudProfilesScreen.name(HudProfiles.current());
             minecraft.player.displayClientMessage(Component.translatable("shatter.scale.hud_profile", name), true);
         } catch (IllegalArgumentException | IllegalStateException failure) {

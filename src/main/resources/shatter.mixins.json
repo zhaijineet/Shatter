@@ -19,6 +19,7 @@
     "ChatScreenMixin",
     "ClientHooksAccessor",
     "ClientHooksMixin",
+    "EditBoxAccessor",
     "GameRendererMixin",
     "GuiChatMixin",
     "GuiGraphicsMixin",
@@ -30,6 +31,7 @@
     "MouseHandlerMixin",
     "OptionsScreenMixin",
     "ProductiveBeesBeeRendererMixin",
+    "RecipeBookComponentAccessor",
     "ScreenMixin",
     "WindowAccessor",
     "WindowMixin"

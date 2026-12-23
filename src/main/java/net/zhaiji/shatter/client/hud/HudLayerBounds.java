@@ -63,6 +63,11 @@ final class HudLayerBounds {
         return provided != null ? provided : history;
     }
 
+    HudBox projectionAnchor() {
+        // 跨倍率只对齐原生排版的位移，不让文案长度、气泡数等实时内容带动坐标。
+        return provided != null ? provided : source();
+    }
+
     HudBox previewSource() {
         return provided != null || preview == null ? source() : preview;
     }

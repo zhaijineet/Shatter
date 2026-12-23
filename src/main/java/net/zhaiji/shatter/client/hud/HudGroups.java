@@ -53,8 +53,12 @@ public final class HudGroups {
         return Anchor.CENTER;
     }
 
+    public static boolean hasLockedFollower(HudLayout layout, String group) {
+        return layout.followers(group).stream().anyMatch(layout::locked);
+    }
+
     public static HudLayout dissolve(HudSpace space, HudLayout layout, String group) {
-        if (layout.locked(group) || layout.members(group).isEmpty()) {
+        if (layout.locked(group) || layout.members(group).isEmpty() || hasLockedFollower(layout, group)) {
             return layout;
         }
         Map<String, HudRule> detached = new HashMap<>();

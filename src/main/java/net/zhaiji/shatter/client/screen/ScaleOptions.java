@@ -20,12 +20,12 @@ public final class ScaleOptions {
     public ScaleOptions(GridLayout.RowHelper rows) {
         int current = this.minecraft.options.guiScale().get();
         ScaleRules.initializeHud(current);
-        this.guiSize = rows.addChild(this.sizes.button(false, current, value -> {
+        this.guiSize = rows.addChild(this.sizes.button(ScaleLabels.text("gui_size"), current, value -> {
             ScaleRules.initializeHud(this.minecraft.options.guiScale().get());
             this.minecraft.options.guiScale().set(value);
             this.minecraft.options.save();
         }));
-        this.hudSize = rows.addChild(this.sizes.button(true, ScaleRules.hudSize(), value -> {
+        this.hudSize = rows.addChild(this.sizes.button(ScaleLabels.text("hud_size"), ScaleRules.hudSize(), value -> {
             if (ScaleRules.setHudSize(value)) {
                 ClientEventHandler.refresh(this.minecraft);
             } else {
@@ -41,7 +41,11 @@ public final class ScaleOptions {
     }
 
     static CycleButton<Integer> sizeButton(Minecraft minecraft, boolean hud, int current, IntConsumer onChange) {
-        return new Sizes(minecraft).button(hud, current, onChange);
+        return new Sizes(minecraft).button(ScaleLabels.text(hud ? "global_hud_size" : "gui_size"), current, onChange);
+    }
+
+    static Component sizeLabel(int value) {
+        return value == 0 ? Component.translatable("options.guiScale.auto") : Component.literal(Integer.toString(value));
     }
 
     private static final class Sizes implements CycleButton.ValueListSupplier<Integer> {
@@ -62,10 +66,8 @@ public final class ScaleOptions {
             return Math.clamp(value, 0, this.values.getLast());
         }
 
-        private CycleButton<Integer> button(boolean hud, int current, IntConsumer onChange) {
-            Component label = Component.translatable(hud ? "shatter.scale.hud_size" : "shatter.scale.gui_size");
-            return CycleButton.<Integer>builder(value -> value == 0
-                            ? Component.translatable("options.guiScale.auto") : Component.literal(value.toString()))
+        private CycleButton<Integer> button(Component label, int current, IntConsumer onChange) {
+            return CycleButton.<Integer>builder(ScaleOptions::sizeLabel)
                     .withValues(this)
                     .withInitialValue(this.clamp(current))
                     .create(label, (button, value) -> onChange.accept(value));

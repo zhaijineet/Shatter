@@ -67,7 +67,7 @@ public final class ScaleRuntime {
     // NeoForge先移除编辑层再切换界面，只有原界面确实保留时才同步还原它。
     public static void restoreParent(Minecraft minecraft, @Nullable Screen previous) {
         if (previous instanceof ScaleAdjustmentScreen editor && minecraft.screen != null && minecraft.screen == editor.preview().parent()) {
-            refresh(minecraft);
+            ScreenInput.preserve(minecraft.screen, () -> refresh(minecraft));
         } else if (minecraft.screen instanceof ScaleAdjustmentScreen editor && previous != editor) {
             // 上层界面可能已经接收了松键事件。
             editor.cancelInteraction();
@@ -206,7 +206,16 @@ public final class ScaleRuntime {
     private static void resizeIfChanged(Minecraft minecraft, Screen screen) {
         GuiMetrics metrics = screen(minecraft, screen);
         if (screen.width != metrics.width() || screen.height != metrics.height()) {
-            layout(minecraft, metrics, () -> screen.resize(minecraft, metrics.width(), metrics.height()));
+            resizeLayer(minecraft, screen, metrics, () -> screen.resize(minecraft, metrics.width(), metrics.height()));
+        }
+    }
+
+    public static void resizeLayer(Minecraft minecraft, Screen screen, GuiMetrics metrics, Runnable resize) {
+        ScalePreview preview = preview(minecraft);
+        if (preview != null && preview.parent() == screen) {
+            layout(minecraft, metrics, () -> ScreenInput.preserve(screen, resize));
+        } else {
+            layout(minecraft, metrics, resize);
         }
     }
 }

@@ -8,6 +8,7 @@ import com.google.gson.JsonPrimitive;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import net.zhaiji.shatter.client.hud.HudConditions.Rule;
+import net.zhaiji.shatter.client.hud.HudProfiles.Effect;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -52,12 +53,24 @@ final class HudProfileFiles {
         }
     }
 
-    record Index(int version, List<Entry> profiles, String defaultId, String pinnedId, List<Rule> rules, int debounce) {
+    private record LegacyIndex(int version, List<Entry> profiles, String defaultId, String pinnedId, List<Rule> rules, int debounce) {
+        Index migrate() {
+            boolean automatic = pinnedId == null && rules.stream().anyMatch(Rule::enabled);
+            String selected = !automatic && pinnedId == null ? defaultId : pinnedId;
+            return new Index(2, profiles, defaultId, selected, rules, debounce, automatic, Effect.NONE, HudProfiles.DEFAULT_DURATION_MILLIS);
+        }
+    }
+
+    record Index(int version, List<Entry> profiles, String defaultId, String pinnedId, List<Rule> rules, int debounce,
+                 boolean automatic, Effect effect, int durationMillis) {
         Index {
             profiles = List.copyOf(profiles);
             rules = List.copyOf(rules);
-            if (version != 1 || profiles.isEmpty() || profiles.size() > HudProfiles.MAX_PROFILES
-                    || rules.size() > HudProfiles.MAX_RULES || debounce < 0 || debounce > 200) {
+            if (version != 2 || profiles.isEmpty() || profiles.size() > HudProfiles.MAX_PROFILES
+                    || rules.size() > HudProfiles.MAX_RULES || debounce < 0 || debounce > 200
+                    || automatic != (pinnedId == null) || effect == null
+                    || durationMillis < HudProfiles.MIN_DURATION_MILLIS || durationMillis > HudProfiles.MAX_DURATION_MILLIS
+                    || durationMillis % HudProfiles.DURATION_STEP_MILLIS != 0) {
                 throw new IllegalArgumentException("Invalid HUD profile index");
             }
             Set<String> ids = new HashSet<>();
@@ -75,7 +88,23 @@ final class HudProfileFiles {
         }
 
         Index withProfiles(List<Entry> profiles) {
-            return new Index(version, profiles, defaultId, pinnedId, rules, debounce);
+            return new Index(version, profiles, defaultId, pinnedId, rules, debounce, automatic, effect, durationMillis);
+        }
+
+        Index withSelection(boolean automatic, String id) {
+            return new Index(version, profiles, defaultId, automatic ? null : id, rules, debounce, automatic, effect, durationMillis);
+        }
+
+        Index withEffect(Effect effect, int durationMillis) {
+            return new Index(version, profiles, defaultId, pinnedId, rules, debounce, automatic, effect, durationMillis);
+        }
+
+        Index withRules(List<Rule> rules, int debounce) {
+            return new Index(version, profiles, defaultId, pinnedId, rules, debounce, automatic, effect, durationMillis);
+        }
+
+        Index withDefault(String id) {
+            return new Index(version, profiles, id, pinnedId, rules, debounce, automatic, effect, durationMillis);
         }
 
         Entry entry(String id) {
@@ -98,14 +127,21 @@ final class HudProfileFiles {
         }
         try {
             JsonObject object = parse(read(index));
-            Index loaded = JSON.fromJson(object, Index.class);
-            if (!JSON.toJsonTree(loaded).equals(object)) {
-                throw new IllegalArgumentException("Invalid HUD profile index fields");
+            if (object.get("version") instanceof JsonPrimitive version && version.getAsString().equals("1")) {
+                return readFields(object, LegacyIndex.class).migrate();
             }
-            return loaded;
+            return readFields(object, Index.class);
         } catch (RuntimeException failure) {
             throw new IOException("Invalid HUD profile index: " + index, failure);
         }
+    }
+
+    private static <T> T readFields(JsonObject object, Class<T> type) {
+        T loaded = JSON.fromJson(object, type);
+        if (!JSON.toJsonTree(loaded).equals(object)) {
+            throw new IllegalArgumentException("Invalid HUD profile index fields");
+        }
+        return loaded;
     }
 
     HudProfile load(Entry entry) throws IOException {
@@ -159,11 +195,15 @@ final class HudProfileFiles {
     }
 
     void discard(String id) {
+        discard(path(id));
+    }
+
+    private static void discard(Path file) {
         try {
-            Files.deleteIfExists(path(id));
+            Files.deleteIfExists(file);
         } catch (IOException | SecurityException failure) {
             System.getLogger(HudProfileFiles.class.getName()).log(System.Logger.Level.WARNING,
-                    "Could not remove unreferenced HUD profile " + id, failure);
+                    "Could not remove unused HUD profile file " + file, failure);
         }
     }
 
@@ -175,8 +215,29 @@ final class HudProfileFiles {
         }
     }
 
-    void exportFile(String json) {
-        write(share, json);
+    boolean exportFile(String json, boolean overwrite) {
+        if (overwrite) {
+            write(share, json);
+            return true;
+        }
+        try {
+            if (Files.exists(share, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+            Path temporary = stage(share, json);
+            try {
+                // ATOMIC_MOVE可能替换竞态中出现的文件；硬链接只在目标不存在时发布完整内容。
+                Files.createLink(share, temporary);
+                return true;
+            } catch (IOException | UnsupportedOperationException failure) {
+                // 文件已出现或文件系统不支持硬链接时，沿用原来的确认流程。
+                return false;
+            } finally {
+                discard(temporary);
+            }
+        } catch (IOException | UnsupportedOperationException | SecurityException failure) {
+            throw new IllegalStateException("Cannot create HUD share file", failure);
+        }
     }
 
     private Path path(String id) {
@@ -231,18 +292,27 @@ final class HudProfileFiles {
         }
     }
 
-    private static void write(Path path, String json) {
+    private static Path stage(Path path, String json) throws IOException {
         checkSize(json);
+        Path temporary = Files.createTempFile(path.getParent(), ".hud-", ".tmp");
         try {
-            Path temporary = Files.createTempFile(path.getParent(), ".hud-", ".tmp");
+            return Files.writeString(temporary, json);
+        } catch (IOException | RuntimeException failure) {
+            discard(temporary);
+            throw failure;
+        }
+    }
+
+    private static void write(Path path, String json) {
+        try {
+            Path temporary = stage(path, json);
             try {
-                Files.writeString(temporary, json);
                 Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException | RuntimeException failure) {
-                Files.deleteIfExists(temporary);
+                discard(temporary);
                 throw failure;
             }
-        } catch (IOException failure) {
+        } catch (IOException | UnsupportedOperationException | SecurityException failure) {
             throw new IllegalStateException("Cannot save HUD profile: " + path, failure);
         }
     }

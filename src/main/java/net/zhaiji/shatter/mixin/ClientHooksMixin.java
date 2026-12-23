@@ -25,7 +25,7 @@ public abstract class ClientHooksMixin {
     )
     private static void shatter$resizeLayer(Screen screen, Minecraft minecraft, int width, int height, Operation<Void> original) {
         GuiMetrics metrics = ScaleRuntime.screen(minecraft, screen);
-        ScaleRuntime.layout(minecraft, metrics, () -> original.call(screen, minecraft, metrics.width(), metrics.height()));
+        ScaleRuntime.resizeLayer(minecraft, screen, metrics, () -> original.call(screen, minecraft, metrics.width(), metrics.height()));
     }
 
     @WrapMethod(method = "popGuiLayer(Lnet/minecraft/client/Minecraft;)V")

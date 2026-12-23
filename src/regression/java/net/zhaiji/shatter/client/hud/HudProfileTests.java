@@ -1,7 +1,10 @@
 package net.zhaiji.shatter.client.hud;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import net.zhaiji.shatter.client.hud.HudConditions.Rule;
 import net.zhaiji.shatter.client.hud.HudConditions.Type;
+import net.zhaiji.shatter.client.hud.HudProfiles.Effect;
 import net.zhaiji.shatter.client.hud.HudProfiles.Mode;
 import net.zhaiji.shatter.client.hud.HudProfiles.Preview;
 
@@ -16,6 +19,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 public final class HudProfileTests {
     private static final String HEALTH = "minecraft:player_health";
@@ -38,6 +42,8 @@ public final class HudProfileTests {
                 sharing(directory);
                 conditions(directory);
                 failures(directory);
+                independentEditing(directory.resolve("independent"));
+                migration(directory.resolve("migration"));
                 competingSaves(directory.resolve("first"), directory.resolve("second"));
             } finally {
                 HudRule.installDefaults(Map.of());
@@ -62,7 +68,9 @@ public final class HudProfileTests {
         String original = HudProfiles.current().id();
         check(HudProfiles.current().multiplier() == 1 && HudProfiles.slot(original) == 1);
         check(HudProfiles.adjacentId(-1).equals(original) && HudProfiles.adjacentId(1).equals(original));
-        check(HudProfiles.writable() && original.equals(HudProfiles.defaultId()) && HudProfiles.pinnedId() == null);
+        check(HudProfiles.writable() && original.equals(HudProfiles.defaultId()) && original.equals(HudProfiles.pinnedId()));
+        check(!HudProfiles.automatic() && HudProfiles.debounce() == 0 && HudProfiles.rules().isEmpty());
+        check(HudProfiles.effect() == Effect.NONE && HudProfiles.durationMillis() == 250);
         check(HudProfiles.hasInitialName(HudProfiles.current()));
         HudProfiles.rename(original, "Renamed");
         check(!HudProfiles.hasInitialName(HudProfiles.current()));
@@ -81,16 +89,21 @@ public final class HudProfileTests {
         HudProfiles.rename(copy.id(), "  ../副本  ");
         HudProfiles.setDefault(copy.id());
         Path copied = snapshot(directory, copy.id());
-        check(HudProfiles.current().name().equals("../副本") && Files.isRegularFile(copied));
-        HudProfiles.select(original);
+        check(HudProfiles.get(copy.id()).name().equals("../副本") && Files.isRegularFile(copied));
+        check(HudProfiles.current().id().equals(original));
         HudProfiles.initialize(directory);
         check(HudProfiles.current().id().equals(original) && original.equals(HudProfiles.pinnedId()));
         check(HudProfiles.defaultId().equals(copy.id()) && HudProfiles.current().layout().equals(layout));
         HudProfiles.select(null);
-        check(HudProfiles.current().id().equals(copy.id()));
+        check(HudProfiles.automatic() && HudProfiles.current().id().equals(original));
+        check(!HudProfiles.tick(true, Type.SURVIVAL, false, false, ""));
+        check(HudProfiles.tick(false, Type.SURVIVAL, false, false, "") && HudProfiles.current().id().equals(copy.id()));
         HudProfiles.delete(copy.id());
         check(HudProfiles.defaultId().equals(original) && HudProfiles.current().id().equals(original));
         check(Files.notExists(copied) && HudProfiles.slotId(2) == null);
+        HudProfiles.initialize(directory);
+        check(HudProfiles.automatic() && HudProfiles.rules().isEmpty());
+        HudProfiles.setAutomatic(false);
     }
 
     private static void slots(Path directory) {
@@ -180,13 +193,39 @@ public final class HudProfileTests {
         HudProfiles.delete(group.id());
     }
 
+    private static void shareFile(Path directory, String first, String second) throws IOException {
+        Path share = directory.resolve("share.json");
+        reject(() -> HudProfiles.exportFile("{}", false));
+        check(Files.notExists(share));
+        check(HudProfiles.exportFile(first, false) && HudProfiles.importFile().equals(first));
+        check(!HudProfiles.exportFile(second, false) && HudProfiles.importFile().equals(first));
+        reject(() -> HudProfiles.exportFile("{}", true));
+        check(HudProfiles.importFile().equals(first));
+        check(HudProfiles.exportFile(second, true) && HudProfiles.importFile().equals(second));
+
+        Files.delete(share);
+        Files.createDirectory(share);
+        reject(() -> HudProfiles.exportFile(first, true));
+        check(Files.isDirectory(share));
+        Files.delete(share);
+
+        HudProfileFiles competitor = new HudProfileFiles(directory);
+        var competing = CompletableFuture.supplyAsync(() -> competitor.exportFile(second, false));
+        boolean created = HudProfiles.exportFile(first, false);
+        check(created != competing.join());
+        check(HudProfiles.importFile().equals(created ? first : second));
+        try (var temporary = Files.newDirectoryStream(directory, ".hud-*.tmp")) {
+            check(!temporary.iterator().hasNext());
+        }
+    }
+
     private static void sharing(Path directory) throws IOException {
         HudProfile source = HudProfiles.current();
         String json = HudProfiles.exportJson(source.id(), null, true);
-        check(HudProfiles.exportJson(source.id(), null, false).equals(Files.readString(snapshot(directory, source.id()))));
+        String withoutMultiplier = HudProfiles.exportJson(source.id(), null, false);
+        check(withoutMultiplier.equals(Files.readString(snapshot(directory, source.id()))));
         check(json.contains("\"multiplier\":1.5") && !json.contains("slot") && !json.contains(source.id()));
-        HudProfiles.exportFile(json);
-        check(HudProfiles.importFile().equals(json));
+        shareFile(directory, json, withoutMultiplier);
         HudRule.installDefaults(Map.of(), List.of(HEALTH, FOOD));
         HudProfiles.bindingsChanged();
         check(HudProfiles.missing(source.id()).equals(Set.of(OPTIONAL)));
@@ -239,6 +278,13 @@ public final class HudProfileTests {
         Rule dimension = new Rule(swimming, Type.DIMENSION, NETHER, true);
         Rule disabled = new Rule(fallback, Type.SURVIVAL, "", false);
         reject(() -> new Rule(boat, Type.DIMENSION, "UpperCase", true));
+        check(!HudConditions.validDimension(null) && !HudConditions.validDimension("missing_namespace"));
+        check(HudConditions.validDimension("a:" + "x".repeat(254)) && !HudConditions.validDimension("a:" + "x".repeat(255)));
+        Rule custom = new Rule(swimming, Type.DIMENSION, "example:some_path/another-place", true);
+        check(HudConditions.match(List.of(custom, water), Type.CREATIVE, false, true, custom.dimension()) == custom);
+        check(HudConditions.match(List.of(disabled, riding, water), Type.SURVIVAL, true, true, "") == riding);
+        check(HudConditions.match(List.of(disabled, riding), Type.SURVIVAL, false, true, "") == null);
+        check(HudConditions.match(List.of(riding), null, true, false, "") == null);
         reject(() -> HudProfiles.setRules(Collections.nCopies(129, water), 5));
         reject(() -> HudProfiles.setRules(List.of(riding), -1));
         for (Type mode : List.of(Type.SURVIVAL, Type.CREATIVE, Type.ADVENTURE, Type.SPECTATOR)) {
@@ -251,11 +297,18 @@ public final class HudProfileTests {
         check(HudProfiles.current().id().equals(boat) && HudProfiles.defaultId().equals(fallback) && boat.equals(HudProfiles.pinnedId()));
         HudProfiles.setDefault(swimming);
         check(HudProfiles.current().id().equals(boat) && boat.equals(HudProfiles.pinnedId()));
-        HudProfiles.select(null);
-        check(HudProfiles.current().id().equals(swimming) && HudProfiles.pinnedId() == null);
-        HudProfiles.setDefault(fallback);
+        HudProfiles.setAutomatic(true);
+        check(HudProfiles.current().id().equals(boat) && HudProfiles.pinnedId() == null);
         HudProfiles.setRules(List.of(disabled), 2);
-        check(!HudProfiles.hasEnabledRules());
+        check(HudProfiles.automatic() && !HudProfiles.hasEnabledRules());
+        HudProfiles.use(fallback);
+        check(HudProfiles.automatic() && HudProfiles.current().id().equals(boat));
+        check(!HudProfiles.tick(false, Type.SURVIVAL, false, false, ""));
+        check(HudProfiles.tick(false, Type.SURVIVAL, false, false, "") && HudProfiles.current().id().equals(swimming));
+        HudProfiles.setDefault(fallback);
+        check(HudProfiles.current().id().equals(swimming));
+        HudProfiles.setAutomatic(false);
+        check(HudProfiles.current().id().equals(swimming) && swimming.equals(HudProfiles.pinnedId()));
         HudProfiles.use(fallback);
         check(HudProfiles.current().id().equals(fallback) && fallback.equals(HudProfiles.pinnedId()));
         List<Rule> rules = List.of(disabled, riding, water, dimension);
@@ -279,20 +332,18 @@ public final class HudProfileTests {
         HudProfiles.setRules(List.of(water, riding), 0);
         HudProfiles.initialize(directory);
         check(HudProfiles.tick(false, Type.SURVIVAL, true, true, "") && HudProfiles.current().id().equals(swimming));
-        HudProfiles.setRules(List.of(disabled), 0);
-        check(HudProfiles.wouldChangeSelection(swimming) && HudProfiles.wouldChangeSelection(fallback));
-        HudProfiles.use(swimming);
-        check(!HudProfiles.wouldChangeSelection(swimming) && !HudProfiles.tick(false, Type.SURVIVAL, false, false, ""));
-        HudProfiles.select(null);
-        check(!HudProfiles.wouldChangeSelection(fallback));
-        HudProfiles.setRules(List.of(water, riding), 0);
-        check(HudProfiles.wouldChangeSelection(fallback));
+        check(!HudProfiles.wouldChangeSelection(swimming) && !HudProfiles.wouldChangeSelection(fallback));
+        HudProfiles.setAutomatic(false);
+        HudProfiles.initialize(directory);
+        check(!HudProfiles.automatic() && HudProfiles.current().id().equals(swimming));
+        check(!HudProfiles.wouldChangeSelection(swimming) && HudProfiles.wouldChangeSelection(fallback));
+        check(!HudProfiles.tick(false, Type.SURVIVAL, false, false, ""));
         HudProfiles.use(boat);
         reject(() -> HudProfiles.use(null));
         check(boat.equals(HudProfiles.pinnedId()) && fallback.equals(HudProfiles.defaultId()));
         check(!HudProfiles.tick(false, Type.SURVIVAL, false, true, "") && HudProfiles.current().id().equals(boat));
         HudProfiles.delete(boat);
-        check(HudProfiles.pinnedId() == null && HudProfiles.rules().equals(List.of(water)));
+        check(!HudProfiles.automatic() && fallback.equals(HudProfiles.pinnedId()) && HudProfiles.rules().equals(List.of(water)));
         reject(() -> HudProfiles.setRules(List.of(riding), 0));
     }
 
@@ -304,12 +355,14 @@ public final class HudProfileTests {
         String malformed = "{\"profiles\":{}}";
         Files.writeString(index, malformed);
         reject(() -> HudProfiles.select(other));
-        check(Files.readString(index).equals(malformed) && HudProfiles.pinnedId() == null && HudProfiles.current() == original);
+        reject(() -> HudProfiles.setEffect(Effect.SMOOTH, 500));
+        check(HudProfiles.effect() == Effect.NONE && HudProfiles.durationMillis() == 250);
+        check(Files.readString(index).equals(malformed) && original.id().equals(HudProfiles.pinnedId()) && HudProfiles.current() == original);
         Files.delete(index);
         Files.createDirectory(index);
         reject(() -> HudProfiles.create("Uncommitted"));
-        reject(() -> HudProfiles.select(original.id()));
-        check(HudProfiles.current() == original && HudProfiles.all().size() == 2 && HudProfiles.pinnedId() == null);
+        reject(() -> HudProfiles.setAutomatic(true));
+        check(HudProfiles.current() == original && HudProfiles.all().size() == 2 && !HudProfiles.automatic());
         try (var files = Files.list(directory)) {
             check(files.count() == 5);
         }
@@ -324,6 +377,86 @@ public final class HudProfileTests {
         check(!HudProfiles.writable() && !HudProfiles.saveLayout(HudLayout.DEFAULT.toggleSnap()));
         check(Files.readString(snapshot).equals("{broken") && Files.readString(index).equals(metadata));
         reject(() -> HudProfiles.create("Read-only"));
+    }
+
+    private static void independentEditing(Path directory) throws IOException {
+        HudProfiles.initialize(directory);
+        HudProfile original = HudProfiles.current();
+        Path initial = snapshot(directory, original.id());
+        reject(() -> HudProfiles.setEffect(null, 250));
+        reject(() -> HudProfiles.setEffect(Effect.FADE, 0));
+        reject(() -> HudProfiles.setEffect(Effect.SMOOTH, 251));
+        reject(() -> HudProfiles.setEffect(Effect.NONE, 1050));
+        HudProfiles.setEffect(Effect.FADE, 50);
+        HudProfiles.setAutomatic(true);
+        HudProfile other = HudProfiles.create("Independent");
+        check(HudProfiles.current() == original && HudProfiles.automatic());
+        HudLayout changed = other.layout().toggleSnap();
+        check(!HudProfiles.saveLayout(other.id(), null));
+        check(HudProfiles.saveLayout(other.id(), changed));
+        check(HudProfiles.get(other.id()).layout().equals(changed) && HudProfiles.current() == original);
+        HudLayout captured = changed.toggleHidden(List.of(HEALTH));
+        Map<String, Double> multipliers = Map.of(other.id(), 1.75);
+        Path index = directory.resolve("index.json");
+        String metadata = Files.readString(index);
+        Files.writeString(index, "{broken");
+        check(!HudProfiles.saveMultipliers(multipliers, other.id(), captured));
+        check(HudProfiles.get(other.id()).layout().equals(changed) && HudProfiles.get(other.id()).multiplier() == 1);
+        Files.writeString(index, metadata);
+        check(HudProfiles.saveMultipliers(multipliers, other.id(), captured));
+        check(HudProfiles.current() == original && initial.equals(snapshot(directory, original.id())));
+        HudProfiles.initialize(directory);
+        check(HudProfiles.automatic() && HudProfiles.effect() == Effect.FADE && HudProfiles.durationMillis() == 50);
+        check(HudProfiles.current().equals(original) && HudProfiles.get(other.id()).layout().equals(captured));
+        check(HudProfiles.get(other.id()).multiplier() == 1.75);
+        HudProfiles.setEffect(Effect.SMOOTH, 1000);
+        HudProfiles.delete(other.id());
+        reject(() -> HudProfiles.get(other.id()));
+        check(!HudProfiles.saveLayout(other.id(), changed));
+        check(!HudProfiles.saveMultipliers(Map.of(original.id(), 1.25), other.id(), captured));
+        HudProfiles.initialize(directory);
+        check(HudProfiles.current().equals(original) && HudProfiles.effect() == Effect.SMOOTH && HudProfiles.durationMillis() == 1000);
+    }
+
+    private static void migration(Path directory) throws IOException {
+        HudProfiles.initialize(directory);
+        String fallback = HudProfiles.defaultId();
+        String selected = HudProfiles.create("Legacy").id();
+        HudProfiles.use(selected);
+        HudProfiles.assignSlot(selected, 0);
+        HudProfiles.setMultiplier(selected, 1.5);
+        Rule custom = new Rule(selected, Type.DIMENSION, "example:unavailable", true);
+        HudProfiles.setRules(List.of(custom), 10);
+        Path index = directory.resolve("index.json");
+        JsonObject legacy = JsonParser.parseString(Files.readString(index)).getAsJsonObject();
+        legacy.addProperty("version", 1);
+        legacy.remove("automatic");
+        legacy.remove("effect");
+        legacy.remove("durationMillis");
+        Files.writeString(index, legacy.toString());
+        HudProfiles.initialize(directory);
+        check(!HudProfiles.automatic() && HudProfiles.current().id().equals(selected));
+        check(HudProfiles.current().multiplier() == 1.5 && HudProfiles.slot(selected) == 0);
+        check(HudProfiles.rules().equals(List.of(custom)) && HudProfiles.debounce() == 10);
+        check(Files.readString(index).equals(legacy.toString()));
+        legacy.remove("pinnedId");
+        Files.writeString(index, legacy.toString());
+        HudProfiles.initialize(directory);
+        check(HudProfiles.automatic() && HudProfiles.current().id().equals(fallback));
+        check(HudProfiles.effect() == Effect.NONE && HudProfiles.durationMillis() == 250);
+        HudProfiles.setEffect(Effect.FADE, 350);
+        HudProfiles.initialize(directory);
+        check(HudProfiles.automatic() && HudProfiles.effect() == Effect.FADE && HudProfiles.durationMillis() == 350);
+        check(HudProfiles.rules().equals(List.of(custom)) && HudProfiles.debounce() == 10 && HudProfiles.slot(selected) == 0);
+        legacy.getAsJsonArray("rules").get(0).getAsJsonObject().addProperty("enabled", false);
+        Files.writeString(index, legacy.toString());
+        HudProfiles.initialize(directory);
+        check(!HudProfiles.automatic() && HudProfiles.current().id().equals(fallback) && HudProfiles.debounce() == 10);
+        check(!HudProfiles.hasEnabledRules() && HudProfiles.rules().size() == 1);
+        legacy.getAsJsonArray("rules").remove(0);
+        Files.writeString(index, legacy.toString());
+        HudProfiles.initialize(directory);
+        check(!HudProfiles.automatic() && HudProfiles.rules().isEmpty() && HudProfiles.debounce() == 10);
     }
 
     private static void competingSaves(Path first, Path second) throws IOException {
