@@ -127,7 +127,14 @@ public final class HudCapture {
         graphics.pose().pushPose();
         try {
             graphics.pose().translate(0, 0, GuiLayerManager.Z_SEPARATION * (minecraft.gui.getLayerCount() - 1) + 1);
-            graphics.drawString(minecraft.font, hint, 4, 4, 0xFFFFFFFF);
+            int top = 4;
+            var debug = minecraft.getDebugOverlay();
+            if (debug.showDebugScreen()) {
+                boolean besideHotbar = minecraft.font.width(hint) + 8 <= graphics.guiWidth() / 2 - 92;
+                boolean charts = debug.showFpsCharts() || debug.showNetworkCharts();
+                top = Math.max(4, graphics.guiHeight() - (charts ? 86 : besideHotbar ? 14 : 56));
+            }
+            graphics.drawString(minecraft.font, hint, 4, top, 0xFFFFFFFF);
         } finally {
             graphics.pose().popPose();
         }

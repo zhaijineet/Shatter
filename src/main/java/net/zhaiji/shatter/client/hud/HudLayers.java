@@ -239,6 +239,10 @@ public final class HudLayers {
                     fallback = extensions.bounds(id, context, true);
                 }
             }
+            // 输入框接管聊天绘制时沿用打开前的支点，不能把一条消息换成整页的预设框。
+            if (id.equals("minecraft:chat") && trusted == null && minecraft.gui.getChat().isChatFocused()) {
+                continue;
+            }
             publish(id, layer.bounds().prepare(trusted, fallback));
         }
     }
@@ -361,7 +365,7 @@ public final class HudLayers {
         if (measured == null) {
             return;
         }
-        if (!state.trusted() && measured.left() <= 1 && measured.top() <= 1 && measured.right() >= width - 1 && measured.bottom() >= height - 1) {
+        if (!state.trusted() && measurement.fullScreen()) {
             if (!layer.provider()) {
                 FULL_SCREEN.add(id);
                 BOUNDS.remove(id);

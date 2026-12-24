@@ -24,6 +24,7 @@ public final class HudMeasurement {
     private int scissorDepth;
     private boolean pushingScissor;
     private boolean onScreen;
+    private boolean fullScreen;
     private double left = Double.POSITIVE_INFINITY;
     private double top = Double.POSITIVE_INFINITY;
     private double right = Double.NEGATIVE_INFINITY;
@@ -238,11 +239,20 @@ public final class HudMeasurement {
         if (left < right && top < bottom && Double.isFinite(left + top + right + bottom)) {
             // 逐个图元判断可见性，不裁掉原始边界，也不把屏幕两侧的空隙算作绘制。
             onScreen = onScreen || HudLayerBounds.onScreen(left, top, right, bottom, graphics.guiWidth(), graphics.guiHeight());
+            // 分散在四角的文字和图表并不是遮罩，只检查单次绘制的覆盖范围。
+            if (!fullScreen && source(left, transform.offsetX()) <= 1 && source(top, transform.offsetY()) <= 1) {
+                fullScreen = source(right, transform.offsetX()) >= graphics.guiWidth() - 1
+                        && source(bottom, transform.offsetY()) >= graphics.guiHeight() - 1;
+            }
             this.left = Math.min(this.left, left);
             this.top = Math.min(this.top, top);
             this.right = Math.max(this.right, right);
             this.bottom = Math.max(this.bottom, bottom);
         }
+    }
+
+    boolean fullScreen() {
+        return fullScreen;
     }
 
     boolean onScreen() {
