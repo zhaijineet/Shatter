@@ -116,7 +116,7 @@ var scaleRegression = tasks.register('scaleRegression', JavaExec) {
     description = 'Check scale rules, viewport coordinates and nested call state.'
     classpath = sourceSets.regression.runtimeClasspath
     workingDir = temporaryDir
-    mainClass = 'net.zhaiji.shatter.client.scale.ScaleRegression'
+    mainClass = 'net.zhaiji.shardui.client.scale.ScaleRegression'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 }
 
