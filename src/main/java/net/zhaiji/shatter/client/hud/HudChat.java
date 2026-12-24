@@ -1,14 +1,16 @@
 package net.zhaiji.shatter.client.hud;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.ActiveTextCollector;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.zhaiji.shatter.client.scale.GuiMetrics;
 import net.zhaiji.shatter.client.scale.ScaleRuntime;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix3x2f;
 
-import javax.annotation.Nullable;
-
-public record HudChat(@Nullable GuiMetrics hud, HudTransform transform, double mouseX, double mouseY) {
+public record HudChat(@Nullable GuiMetrics hud, HudTransform transform) {
     private static final String CHAT = "minecraft:chat";
+    private static final HudChat UNCHANGED = new HudChat(null, HudTransform.IDENTITY);
     private static double nativeHorizontal;
     private static double nativeVertical;
 
@@ -18,27 +20,23 @@ public record HudChat(@Nullable GuiMetrics hud, HudTransform transform, double m
     }
 
     @Nullable
-    public static HudChat at(double mouseX, double mouseY) {
+    public static HudChat current() {
         HudLayout layout = HudRuntime.current();
         if (!layout.active() || !HudLayers.editable(CHAT)) {
-            return new HudChat(null, HudTransform.IDENTITY, mouseX, mouseY);
+            return UNCHANGED;
         }
         if (layout.hidden(CHAT)) {
             return null;
         }
-        Minecraft minecraft = Minecraft.getInstance();
-        GuiMetrics hud = ScaleRuntime.hud(minecraft);
+        GuiMetrics hud = ScaleRuntime.hud(Minecraft.getInstance());
         HudTransform transform = layout.transform(CHAT, HudLayers.bounds(), hud.width(), hud.height());
         if (transform.identity()) {
-            return new HudChat(null, transform, mouseX, mouseY);
+            return UNCHANGED;
         }
-        transform = new HudTransform(transform.scale(), transform.horizontal(nativeHorizontal), transform.vertical(nativeVertical));
-        double ratio = minecraft.getWindow().getGuiScale() / hud.scale();
-        return new HudChat(hud, transform, (mouseX * ratio - transform.offsetX()) / transform.scale(),
-                (mouseY * ratio - transform.offsetY()) / transform.scale());
+        return new HudChat(hud, new HudTransform(transform.scale(), transform.horizontal(nativeHorizontal), transform.vertical(nativeVertical)));
     }
 
-    public void draw(GuiGraphics graphics, Runnable render) {
+    public void draw(GuiGraphicsExtractor graphics, Runnable render) {
         if (hud == null) {
             render.run();
             return;
@@ -46,8 +44,17 @@ public record HudChat(@Nullable GuiMetrics hud, HudTransform transform, double m
         ScaleRuntime.draw(graphics, hud, ScaleRuntime.isBackgroundLayer(), () -> HudMeasurement.transform(graphics, transform, render));
     }
 
-    public double inputY() {
-        // 命中检测在聊天界面投影中执行，原版从窗口底边反算消息和队列的纵坐标。
-        return hud == null ? mouseY : mouseY + Minecraft.getInstance().getWindow().getGuiScaledHeight() - hud.height();
+    public int prepareClick(ActiveTextCollector collector, int screenHeight) {
+        if (hud == null) {
+            return screenHeight;
+        }
+        // 点击收集器在聊天界面坐标中检测，原版随后还会叠加自己的文本缩放和边距。
+        float ratio = (float) (hud.scale() / ScaleRuntime.scale(Minecraft.getInstance().getWindow()));
+        var parameters = collector.defaultParameters();
+        Matrix3x2f pose = new Matrix3x2f(parameters.pose()).scale(ratio, ratio)
+                .translate((float) transform.offsetX(), (float) transform.offsetY())
+                .scale((float) transform.scale(), (float) transform.scale());
+        collector.defaultParameters(parameters.withPose(pose));
+        return hud.height();
     }
 }

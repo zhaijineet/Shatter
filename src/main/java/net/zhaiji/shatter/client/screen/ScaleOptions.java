@@ -67,9 +67,8 @@ public final class ScaleOptions {
         }
 
         private CycleButton<Integer> button(Component label, int current, IntConsumer onChange) {
-            return CycleButton.<Integer>builder(ScaleOptions::sizeLabel)
+            return CycleButton.<Integer>builder(ScaleOptions::sizeLabel, this.clamp(current))
                     .withValues(this)
-                    .withInitialValue(this.clamp(current))
                     .create(label, (button, value) -> onChange.accept(value));
         }
 

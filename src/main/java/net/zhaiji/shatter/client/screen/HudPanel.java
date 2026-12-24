@@ -2,20 +2,21 @@ package net.zhaiji.shatter.client.screen;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.navigation.CommonInputs;
-import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.Util;
 import net.zhaiji.shatter.client.hud.HudAlignment;
 import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudBox;
@@ -1199,29 +1200,26 @@ final class HudPanel {
         open(Page.BASIC);
     }
 
-    void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+    void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         refresh();
         if (page == Page.DETAILS && !editing()) {
             refreshDetails();
         }
         if (draggingSlider()) {
             slider.setPercent(editor.percent());
-            slider.render(graphics, mouseX, mouseY, partialTick);
+            slider.extractRenderState(graphics, mouseX, mouseY, partialTick);
             return;
         }
         if (movable()) {
             place();
-        } else {
-            Screen screen = Minecraft.getInstance().screen;
-            if (screen != null) {
-                screen.renderBackground(graphics, mouseX, mouseY, partialTick);
-            }
+        } else if (Minecraft.getInstance().screen instanceof ScaleAdjustmentScreen screen) {
+            screen.extractPanelBackground(graphics);
         }
         if (page == Page.LIST || page == Page.FOLLOWERS) {
             Component count = text("selection_count", list.count());
             int split = left + panelWidth - font.width(count);
-            AbstractWidget.renderScrollingString(graphics, font, title, left, left, top + 2, split - 6, top + 13, 0xFFFFFF);
-            graphics.drawString(font, count, split, top + 3, 0xFFFFFF);
+            graphics.textRenderer().acceptScrolling(title, left, left, split - 6, top + 2, top + 13);
+            graphics.text(font, count, split, top + 3, 0xFFFFFFFF);
         } else if (title != null) {
             line(graphics, title, top + (listing() ? 2 : 0));
         }
@@ -1234,43 +1232,43 @@ final class HudPanel {
         }
         int row = top;
         for (FormattedCharSequence line : lines) {
-            graphics.drawCenteredString(font, line, left + panelWidth / 2, row, 0xFFFFFF);
+            graphics.centeredText(font, line, left + panelWidth / 2, row, 0xFFFFFFFF);
             row += 11;
         }
         if (gap != null) {
-            AbstractWidget.renderScrollingString(graphics, font, text("align.unit"), gap.getRight() + 4,
-                    gap.getY(), left + (panelWidth + 4) / 3 - 3, gap.getBottom(), 0xFFFFFF);
+            graphics.textRenderer().acceptScrollingWithDefaultCenter(text("align.unit"), gap.getRight() + 4,
+                    left + (panelWidth + 4) / 3 - 3, gap.getY(), gap.getBottom());
         }
         if (page == Page.POSITION && horizontal != null) {
             int heading = top + (title == null ? 0 : 16);
             if (gridWidth > 0) {
-                graphics.drawCenteredString(font, text("anchors"), left + gridWidth / 2, heading, 0xFFFFFF);
+                graphics.centeredText(font, text("anchors"), left + gridWidth / 2, heading, 0xFFFFFFFF);
             }
             if (gridWidth > 0 && gridWidth < panelWidth) {
-                graphics.drawCenteredString(font, text("offset"), left + (panelWidth + gridWidth + 4) / 2, heading, 0xFFFFFF);
+                graphics.centeredText(font, text("offset"), left + (panelWidth + gridWidth + 4) / 2, heading, 0xFFFFFFFF);
             } else {
                 line(graphics, text("offset"), horizontal.getY() - 14);
             }
-            graphics.drawString(font, "X", horizontal.getX() - 13, horizontal.getY() + 6, 0xFFFFFF);
-            graphics.drawString(font, "Y", vertical.getX() - 13, vertical.getY() + 6, 0xFFFFFF);
+            graphics.text(font, "X", horizontal.getX() - 13, horizontal.getY() + 6, 0xFFFFFFFF);
+            graphics.text(font, "Y", vertical.getX() - 13, vertical.getY() + 6, 0xFFFFFFFF);
         }
         for (AbstractWidget widget : widgets) {
-            widget.render(graphics, mouseX, mouseY, partialTick);
+            widget.extractRenderState(graphics, mouseX, mouseY, partialTick);
         }
     }
 
-    void renderMessage(GuiGraphics graphics, Component message) {
+    void renderMessage(GuiGraphicsExtractor graphics, Component message) {
         int row = listing() ? top + 2 : top > height - bottom ? top - 15 : bottom + 4;
         row = Math.clamp(row, 2, height - 13);
         graphics.fill(left - 2, row - 2, left + panelWidth + 2, row + 12, 0xFF161616);
-        AbstractWidget.renderScrollingString(graphics, font, message, left, row, left + panelWidth, row + 11, 0xFFFF80);
+        line(graphics, message, row);
     }
 
-    private void line(GuiGraphics graphics, Component message, int y) {
-        AbstractWidget.renderScrollingString(graphics, font, message, left, y, left + panelWidth, y + 11, 0xFFFFFF);
+    private void line(GuiGraphicsExtractor graphics, Component message, int y) {
+        graphics.textRenderer().acceptScrollingWithDefaultCenter(message, left, left + panelWidth, y, y + 11);
     }
 
-    void label(GuiGraphics graphics, Component message, HudBox box) {
+    void label(GuiGraphicsExtractor graphics, Component message, HudBox box) {
         FormattedCharSequence label = Language.getInstance().getVisualOrder(font.substrByWidth(message, width - 8));
         int length = font.width(label);
         int x = Math.clamp((int) box.centerX() - length / 2, 4, width - length - 4);
@@ -1283,7 +1281,7 @@ final class HudPanel {
         }
         y = Math.clamp(y, 3, height - 12);
         graphics.fill(x - 3, y - 2, x + length + 3, y + 10, 0x99000000);
-        graphics.drawString(font, label, x, y, 0xFFFFFF);
+        graphics.text(font, label, x, y, 0xFFFFFFFF);
     }
 
     private AbstractWidget at(double mouseX, double mouseY) {
@@ -1306,14 +1304,15 @@ final class HudPanel {
         focus(scale);
     }
 
-    boolean mouseClicked(double mouseX, double mouseY, int button) {
+    boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        int button = event.button();
         refresh();
         if (captured || actionKey != NO_KEY) {
             return true;
         }
-        AbstractWidget target = at(mouseX, mouseY);
+        AbstractWidget target = at(event.x(), event.y());
         if (button == InputConstants.MOUSE_BUTTON_RIGHT && page == Page.LIST && target == list) {
-            String id = list.renameTarget(mouseX, mouseY);
+            String id = list.renameTarget(event.x(), event.y());
             if (id != null) {
                 beginRename(id);
             }
@@ -1346,49 +1345,49 @@ final class HudPanel {
         }
         captured = true;
         if (target == list) {
-            list.press(mouseX, mouseY);
+            list.press(event.x(), event.y());
         } else if (target != null && target.active) {
             pressed = target;
             if (target == slider) {
                 editor.beginSlider();
-                slider.mouseClicked(mouseX, mouseY, button);
+                slider.mouseClicked(event, doubleClick);
             } else if (target instanceof EditBox input) {
                 if (input != focused) {
                     focus(input);
                 } else {
-                    input.mouseClicked(mouseX, mouseY, button);
+                    input.mouseClicked(event, doubleClick);
                 }
             }
         }
         return true;
     }
 
-    boolean mouseReleased(double mouseX, double mouseY, int button) {
-        if (!captured || button != InputConstants.MOUSE_BUTTON_LEFT) {
+    boolean mouseReleased(MouseButtonEvent event) {
+        if (!captured || event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             return modal();
         }
         captured = false;
         AbstractWidget target = pressed;
         pressed = null;
         if (target != null && target == slider) {
-            slider.mouseReleased(mouseX, mouseY, button);
+            slider.mouseReleased(event);
             editor.endControl(true);
             slider.setPercent(editor.percent());
         } else if (target instanceof Button) {
-            target.mouseClicked(mouseX, mouseY, button);
-        } else if (target == null && listing() && list.release(mouseX, mouseY)) {
+            target.mouseClicked(event, false);
+        } else if (target == null && listing() && list.release(event.x(), event.y())) {
             open(Page.BASIC);
         }
         refresh();
         return true;
     }
 
-    boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        if (captured && button == InputConstants.MOUSE_BUTTON_LEFT) {
+    boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (captured && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             if (draggingSlider()) {
-                slider.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+                slider.mouseDragged(event, dragX, dragY);
             } else if (listing()) {
-                list.drag(mouseY);
+                list.drag(event.y());
             }
         }
         return captured || modal();
@@ -1446,7 +1445,8 @@ final class HudPanel {
         restorePosition.active = editor.canResetPosition();
     }
 
-    boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+    boolean keyPressed(KeyEvent event) {
+        int keyCode = event.key();
         if (captured) {
             if (keyCode == InputConstants.KEY_ESCAPE) {
                 cancelInteraction();
@@ -1465,10 +1465,10 @@ final class HudPanel {
                     keyboard.setFocused(previous);
                 }
             } else {
-                if (keyCode == InputConstants.KEY_ESCAPE || keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
+                if (event.isEscape() || event.isConfirmation()) {
                     actionKey = keyCode;
                 } else {
-                    focused.keyPressed(keyCode, scanCode, modifiers);
+                    focused.keyPressed(event);
                 }
                 return true;
             }
@@ -1477,16 +1477,16 @@ final class HudPanel {
             actionKey = keyCode;
             return true;
         }
-        if (CommonInputs.selected(keyCode) && keyboard.isFocused()) {
+        if (event.isSelection() && keyboard.isFocused()) {
             if (keyboard.getFocused() == preview) {
-                editor.preview(InputConstants.getKey(keyCode, scanCode));
+                editor.preview(InputConstants.getKey(event));
             } else {
                 actionKey = keyCode;
             }
             return true;
         }
         if (slider != null && slider.isFocused() && (keyCode == InputConstants.KEY_LEFT || keyCode == InputConstants.KEY_RIGHT)) {
-            slider.keyPressed(keyCode, scanCode, modifiers);
+            slider.keyPressed(event);
             slider.setPercent(editor.percent());
             return true;
         }
@@ -1500,7 +1500,7 @@ final class HudPanel {
         if (list.isFocused() && list.move(keyCode)) {
             return true;
         }
-        if (keyboard.navigate(keyCode, modifiers, movable() && !aligning())) {
+        if (keyboard.navigate(event, movable() && !aligning())) {
             if (keyboard.getFocused() instanceof EditBox input) {
                 focus(input);
             }
@@ -1514,7 +1514,8 @@ final class HudPanel {
                 || page == Page.UNGROUP || page == Page.CLEAR_CAPTURE || page == Page.ALIGN || page == Page.DETAILS;
     }
 
-    boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+    boolean keyReleased(KeyEvent event) {
+        int keyCode = event.key();
         if (keyCode != actionKey || actionKey == NO_KEY) {
             return false;
         }
@@ -1547,15 +1548,15 @@ final class HudPanel {
         } else if (slider != null && slider.isFocused()) {
             enterScale();
         } else if (keyboard.getFocused() instanceof Button button) {
-            button.keyPressed(keyCode, scanCode, modifiers);
+            button.keyPressed(event);
         }
         refresh();
         return true;
     }
 
-    boolean charTyped(char character, int modifiers) {
+    boolean charTyped(CharacterEvent event) {
         if (focused != null && actionKey == NO_KEY) {
-            focused.charTyped(character, modifiers);
+            focused.charTyped(event);
         }
         return modal() || editing();
     }

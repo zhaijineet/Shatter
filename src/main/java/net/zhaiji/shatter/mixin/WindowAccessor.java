@@ -7,5 +7,5 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 @Mixin(Window.class)
 public interface WindowAccessor {
     @Accessor("guiScale")
-    double shatter$getNativeScale();
+    int shatter$getNativeScale();
 }

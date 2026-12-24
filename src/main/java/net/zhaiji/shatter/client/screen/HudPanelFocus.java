@@ -11,8 +11,8 @@ import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.navigation.FocusNavigationEvent;
 import net.minecraft.client.gui.navigation.ScreenDirection;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
 
@@ -48,7 +48,7 @@ final class HudPanelFocus extends AbstractContainerEventHandler implements Narra
     @Override
     public NarrationPriority narrationPriority() {
         Screen.NarratableSearchResult result = Screen.findNarratableWidget(children(), lastNarratable);
-        return result == null ? NarrationPriority.NONE : result.priority;
+        return result == null ? NarrationPriority.NONE : result.priority();
     }
 
     @Override
@@ -58,13 +58,13 @@ final class HudPanelFocus extends AbstractContainerEventHandler implements Narra
         if (result == null) {
             return;
         }
-        if (result.priority.isTerminal()) {
-            lastNarratable = result.entry;
+        if (result.priority().isTerminal()) {
+            lastNarratable = result.entry();
         }
         if (widgets.size() > 1) {
-            output.add(NarratedElementType.POSITION, Component.translatable("narrator.position.screen", result.index + 1, widgets.size()));
+            output.add(NarratedElementType.POSITION, Component.translatable("narrator.position.screen", result.index() + 1, widgets.size()));
         }
-        result.entry.updateNarration(output.nest());
+        result.entry().updateNarration(output.nest());
     }
 
     @Override
@@ -75,11 +75,10 @@ final class HudPanelFocus extends AbstractContainerEventHandler implements Narra
         }
     }
 
-    boolean navigate(int keyCode, int modifiers, boolean hasCanvas) {
+    boolean navigate(KeyEvent event, boolean hasCanvas) {
         ComponentPath path;
-        if (keyCode == InputConstants.KEY_TAB) {
-            boolean backward = (modifiers & GLFW.GLFW_MOD_SHIFT) != 0 || Screen.hasShiftDown();
-            var navigation = new FocusNavigationEvent.TabNavigation(!backward);
+        if (event.isCycleFocus()) {
+            var navigation = new FocusNavigationEvent.TabNavigation(!event.hasShiftDown());
             path = nextFocusPath(navigation);
             if (path == null) {
                 setFocused(null);
@@ -88,7 +87,7 @@ final class HudPanelFocus extends AbstractContainerEventHandler implements Narra
                 }
             }
         } else {
-            ScreenDirection direction = switch (keyCode) {
+            ScreenDirection direction = switch (event.key()) {
                 case InputConstants.KEY_UP -> ScreenDirection.UP;
                 case InputConstants.KEY_DOWN -> ScreenDirection.DOWN;
                 case InputConstants.KEY_LEFT -> ScreenDirection.LEFT;

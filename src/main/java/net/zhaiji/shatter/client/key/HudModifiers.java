@@ -69,6 +69,6 @@ public final class HudModifiers {
 
     private boolean down(InputConstants.Key key) {
         return key != InputConstants.UNKNOWN && (pressed.contains(key) || key.getType() == InputConstants.Type.KEYSYM
-                && InputConstants.isKeyDown(Minecraft.getInstance().getWindow().getWindow(), key.getValue()));
+                && InputConstants.isKeyDown(Minecraft.getInstance().getWindow(), key.getValue()));
     }
 }

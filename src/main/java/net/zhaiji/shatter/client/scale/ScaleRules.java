@@ -2,15 +2,14 @@ package net.zhaiji.shatter.client.scale;
 
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
-import net.neoforged.fml.ModList;
+import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.neoforge.common.ModConfigSpec;
-import net.neoforged.neoforgespi.language.IModFileInfo;
 import net.zhaiji.shatter.Shatter;
 import net.zhaiji.shatter.client.hud.HudLayout;
 import net.zhaiji.shatter.client.hud.HudProfiles;
 import net.zhaiji.shatter.config.ShatterClientConfig;
 
-import javax.annotation.Nullable;
+import org.jetbrains.annotations.Nullable;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,7 +19,7 @@ public final class ScaleRules {
     private static final ClassValue<ScreenIdentity> SCREENS = new ClassValue<>() {
         @Override
         protected ScreenIdentity computeValue(Class<?> type) {
-            return ScreenIdentity.of(type, Screen.class, owner(type.getModule()), ChatScreen.class.isAssignableFrom(type));
+            return ScreenIdentity.of(type, Screen.class, owner(type), ChatScreen.class.isAssignableFrom(type));
         }
     };
     private static volatile RuleSet rules = new RuleSet(List.of());
@@ -189,20 +188,11 @@ public final class ScaleRules {
         return screen == null ? ScreenIdentity.HUD : SCREENS.get(screen.getClass());
     }
 
-    private static String owner(Module module) {
-        if (!module.isNamed() || module.getLayer() != ScaleRules.class.getModule().getLayer()) {
+    private static @Nullable String owner(Class<?> type) {
+        var file = FMLLoader.getCurrent().getModFileByClass(type);
+        if (file == null || file.getModInfos().size() != 1) {
             return null;
         }
-        String owner = null;
-        for (IModFileInfo file : ModList.get().getModFiles()) {
-            if (file.getMods().isEmpty() || !module.getName().equals(file.moduleName())) {
-                continue;
-            }
-            if (owner != null || file.getMods().size() != 1) {
-                return null;
-            }
-            owner = file.getMods().getFirst().getModId();
-        }
-        return owner;
+        return file.getModInfos().getFirst().getModId();
     }
 }

@@ -9,9 +9,12 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.gui.screens.inventory.BookEditScreen;
 import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
+import net.minecraft.client.input.InputQuirks;
+import net.minecraft.resources.Identifier;
 import net.neoforged.neoforge.client.settings.IKeyConflictContext;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.client.settings.KeyModifier;
+import net.zhaiji.shatter.Shatter;
 import net.zhaiji.shatter.client.scale.ScreenInput;
 import net.zhaiji.shatter.client.screen.HudProfilesScreen;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
@@ -21,11 +24,16 @@ import java.util.List;
 import java.util.stream.IntStream;
 
 public class KeyMappings {
+    public static final KeyMapping.Category GENERAL_CATEGORY = new KeyMapping.Category(Identifier.fromNamespaceAndPath(Shatter.MOD_ID, "general"));
+    public static final KeyMapping.Category HUD_CATEGORY = new KeyMapping.Category(Identifier.fromNamespaceAndPath(Shatter.MOD_ID, "hud"));
+    public static final KeyMapping.Category PROFILE_CATEGORY = new KeyMapping.Category(Identifier.fromNamespaceAndPath(Shatter.MOD_ID, "profiles"));
+    private static final KeyModifier CONTROL = InputQuirks.REPLACE_CTRL_KEY_WITH_CMD_KEY ? KeyModifier.CONTROL_OR_COMMAND : KeyModifier.CONTROL;
+
     public static final KeyMapping OPEN_SCALE_SCREEN = new KeyMapping("key.shatter.open_scale_screen",
-            KeyConflictContext.UNIVERSAL, InputConstants.Type.KEYSYM, InputConstants.KEY_F8, "key.categories.shatter");
+            KeyConflictContext.UNIVERSAL, InputConstants.Type.KEYSYM, InputConstants.KEY_F8, GENERAL_CATEGORY);
     public static final KeyMapping PREVIEW = new EditorMapping("preview", EditorContext.ALL, InputConstants.KEY_V);
-    public static final KeyMapping UNDO = new EditorMapping("undo", EditorContext.ALL, KeyModifier.CONTROL, InputConstants.KEY_Z);
-    public static final KeyMapping REDO = new EditorMapping("redo", EditorContext.ALL, KeyModifier.CONTROL, InputConstants.KEY_Y);
+    public static final KeyMapping UNDO = new EditorMapping("undo", EditorContext.ALL, CONTROL, InputConstants.KEY_Z);
+    public static final KeyMapping REDO = new EditorMapping("redo", EditorContext.ALL, CONTROL, InputConstants.KEY_Y);
     public static final KeyMapping COARSE_STEP = new EditorMapping("fine_step", EditorContext.ALL, InputConstants.KEY_LSHIFT);
     public static final KeyMapping MOVE_UP = new EditorMapping("hud_move_up", EditorContext.HUD, InputConstants.KEY_UP);
     public static final KeyMapping MOVE_DOWN = new EditorMapping("hud_move_down", EditorContext.HUD, InputConstants.KEY_DOWN);
@@ -42,7 +50,7 @@ public class KeyMappings {
 
     private static KeyMapping profileKey(String action) {
         return new KeyMapping("key.shatter.profile_" + action, KeyConflictContext.IN_GAME,
-                InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.getValue(), "key.categories.shatter.profiles");
+                InputConstants.UNKNOWN, PROFILE_CATEGORY);
     }
 
     private enum EditorContext implements IKeyConflictContext {
@@ -66,7 +74,7 @@ public class KeyMappings {
 
         private EditorMapping(String action, EditorContext context, KeyModifier modifier, int key) {
             super("key.shatter." + action, context, modifier, InputConstants.Type.KEYSYM, key,
-                    context == EditorContext.HUD ? "key.categories.shatter.hud" : "key.categories.shatter");
+                    context == EditorContext.HUD ? HUD_CATEGORY : GENERAL_CATEGORY);
         }
 
         @Override
@@ -104,7 +112,7 @@ public class KeyMappings {
             return false;
         }
         if ((mapping == UNDO || mapping == REDO) && key.equals(UNDO.getDefaultKey())
-                && active(KeyModifier.CONTROL, modifiers) && active(KeyModifier.SHIFT, modifiers)) {
+                && active(CONTROL, modifiers) && active(KeyModifier.SHIFT, modifiers)) {
             return mapping == REDO && REDO.isDefault();
         }
         if (!mapping.getKey().equals(key) && !rightKey(mapping).equals(key)) {
@@ -140,7 +148,8 @@ public class KeyMappings {
     static boolean active(KeyModifier modifier, int modifiers) {
         int mask = switch (modifier) {
             case SHIFT -> GLFW.GLFW_MOD_SHIFT;
-            case CONTROL -> Minecraft.ON_OSX ? GLFW.GLFW_MOD_SUPER : GLFW.GLFW_MOD_CONTROL;
+            case CONTROL -> GLFW.GLFW_MOD_CONTROL;
+            case CONTROL_OR_COMMAND -> InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER;
             case ALT -> GLFW.GLFW_MOD_ALT;
             case NONE -> 0;
         };

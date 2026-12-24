@@ -1,11 +1,12 @@
 package net.zhaiji.shatter.client.screen;
 
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.Util;
 import net.zhaiji.shatter.Shatter;
 import net.zhaiji.shatter.client.hud.HudBox;
 import net.zhaiji.shatter.client.hud.HudBox.Corner;
@@ -31,7 +32,7 @@ final class HudCanvas {
     private static final int LINKED = 0xCCAAAAAA;
     private static final int GUIDE = 0xFFFFFFA0;
     private static final int SHADOW = 0xCF000000;
-    private static final ResourceLocation LOCK = ResourceLocation.fromNamespaceAndPath(Shatter.MOD_ID, "lock");
+    private static final Identifier LOCK = Identifier.fromNamespaceAndPath(Shatter.MOD_ID, "lock");
     private static final int LOCK_WIDTH = 9;
     private static final int LOCK_HEIGHT = 10;
     private final HudEditor editor;
@@ -55,7 +56,7 @@ final class HudCanvas {
             return Math.hypot(mouseX - column - 0.5, mouseY - row - 0.5);
         }
 
-        void draw(GuiGraphics graphics, boolean highlighted) {
+        void draw(GuiGraphicsExtractor graphics, boolean highlighted) {
             int radius = highlighted ? 3 : 2;
             graphics.fill(column - radius, row - radius, column + radius + 1, row + radius + 1, 0xFF000000);
             graphics.fill(column - radius + 1, row - radius + 1, column + radius, row + radius, highlighted ? GUIDE : SELECTED);
@@ -393,7 +394,7 @@ final class HudCanvas {
         return false;
     }
 
-    void render(GuiGraphics graphics, int mouseX, int mouseY, HudPanel panel) {
+    void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY, HudPanel panel) {
         HudSpace space = editor.space();
         HudLayout layout = editor.layout();
         double ratio = ratio();
@@ -509,11 +510,11 @@ final class HudCanvas {
         }
     }
 
-    static void drawLock(GuiGraphics graphics, int left, int top) {
-        graphics.blitSprite(LOCK, left, top, LOCK_WIDTH, LOCK_HEIGHT);
+    static void drawLock(GuiGraphicsExtractor graphics, int left, int top) {
+        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, LOCK, left, top, LOCK_WIDTH, LOCK_HEIGHT);
     }
 
-    private static void frame(GuiGraphics graphics, HudBox box, int color, boolean dashed) {
+    private static void frame(GuiGraphicsExtractor graphics, HudBox box, int color, boolean dashed) {
         int left = Math.max(0, (int) Math.floor(box.left()) - 1);
         int top = Math.max(0, (int) Math.floor(box.top()) - 1);
         int right = Math.min(graphics.guiWidth() - 1, (int) Math.ceil(box.right()));
@@ -533,8 +534,8 @@ final class HudCanvas {
                 graphics.fill(right, row, right + 1, end, color);
             }
         } else {
-            graphics.renderOutline(left - 1, top - 1, right - left + 3, bottom - top + 3, SHADOW);
-            graphics.renderOutline(left, top, right - left + 1, bottom - top + 1, color);
+            graphics.outline(left - 1, top - 1, right - left + 3, bottom - top + 3, SHADOW);
+            graphics.outline(left, top, right - left + 1, bottom - top + 1, color);
         }
     }
 }

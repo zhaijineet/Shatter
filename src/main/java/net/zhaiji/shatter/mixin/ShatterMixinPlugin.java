@@ -10,7 +10,7 @@ import java.util.Set;
 public final class ShatterMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (mixinClassName.endsWith(".JeiMouseUtilMixin") || mixinClassName.endsWith(".ProductiveBeesBeeRendererMixin")) {
+        if (mixinClassName.endsWith(".JeiMouseUtilMixin") || mixinClassName.endsWith(".JeiProjectionMixin")) {
             return getClass().getClassLoader().getResource(targetClassName.replace('.', '/') + ".class") != null;
         }
         return true;

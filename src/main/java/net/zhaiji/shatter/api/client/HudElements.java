@@ -1,7 +1,7 @@
 package net.zhaiji.shatter.api.client;
 
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.resources.Identifier;
 import net.zhaiji.shatter.client.hud.HudLayers;
 
 public final class HudElements {
@@ -9,9 +9,9 @@ public final class HudElements {
 
     /**
      * 在已声明的容器图层内同步绘制子元素；上下文不匹配时仍原样执行绘制，不附加布局变换。
-     * 使用容器收到的同一个GuiGraphics，不要嵌套子元素；绘制异常会原样向调用方传播。
+     * 使用容器收到的同一个GuiGraphicsExtractor，不要嵌套子元素；绘制异常会原样向调用方传播。
      */
-    public static void render(ResourceLocation element, GuiGraphics graphics, Runnable renderer) {
+    public static void render(Identifier element, GuiGraphicsExtractor graphics, Runnable renderer) {
         HudLayers.renderElement(element, graphics, renderer);
     }
 }

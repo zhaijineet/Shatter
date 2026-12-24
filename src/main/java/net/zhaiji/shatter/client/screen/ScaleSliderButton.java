@@ -1,16 +1,15 @@
 package net.zhaiji.shatter.client.screen;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.ActiveTextCollector;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.zhaiji.shatter.client.key.HudModifiers;
-import net.zhaiji.shatter.mixin.AbstractSliderButtonAccessor;
 
 import java.time.Duration;
 import java.util.function.IntConsumer;
@@ -51,7 +50,11 @@ final class ScaleSliderButton extends AbstractSliderButton {
     }
 
     void startEditing() {
-        ((AbstractSliderButtonAccessor) (Object) this).shatter$setCanChangeValue(true);
+        this.canChangeValue = true;
+    }
+
+    void cancelDrag() {
+        this.dragging = false;
     }
 
     void setPercent(int percent) {
@@ -75,16 +78,17 @@ final class ScaleSliderButton extends AbstractSliderButton {
     }
 
     @Override
-    protected void renderScrollingString(GuiGraphics graphics, Font font, int margin, int color) {
-        if (this.name == null || font.width(this.getMessage()) <= this.width - margin * 2) {
-            super.renderScrollingString(graphics, font, margin, color);
+    public void extractScrollingStringOverContents(ActiveTextCollector output, Component message, int margin) {
+        Font font = Minecraft.getInstance().font;
+        if (this.name == null || font.width(message) <= this.width - margin * 2) {
+            super.extractScrollingStringOverContents(output, message, margin);
             return;
         }
         Component value = CommonComponents.optionNameValue(Component.empty(), Component.literal(this.percent() + "%"));
         int right = this.getRight() - margin;
         int split = right - font.width(value);
-        renderScrollingString(graphics, font, this.name, this.getX() + margin, this.getY(), split, this.getBottom(), color);
-        renderScrollingString(graphics, font, value, split, this.getY(), right, this.getBottom(), color);
+        output.acceptScrollingWithDefaultCenter(this.name, this.getX() + margin, split, this.getY(), this.getBottom());
+        output.acceptScrollingWithDefaultCenter(value, split, right, this.getY(), this.getBottom());
     }
 
     @Override
@@ -94,13 +98,12 @@ final class ScaleSliderButton extends AbstractSliderButton {
     }
 
     @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if ((keyCode == InputConstants.KEY_LEFT || keyCode == InputConstants.KEY_RIGHT)
-                && ((AbstractSliderButtonAccessor) (Object) this).shatter$canChangeValue()) {
-            int step = adjustments.scaleStep(modifiers);
-            this.step(keyCode == InputConstants.KEY_LEFT ? -step : step);
+    public boolean keyPressed(KeyEvent event) {
+        if (this.canChangeValue && (event.isLeft() || event.isRight())) {
+            int step = this.adjustments.scaleStep(event.modifiers());
+            this.step(event.isLeft() ? -step : step);
             return true;
         }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        return super.keyPressed(event);
     }
 }

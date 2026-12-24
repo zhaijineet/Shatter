@@ -11,8 +11,8 @@ import net.zhaiji.shatter.client.hud.HudConditions.Rule;
 import net.zhaiji.shatter.client.hud.HudConditions.Type;
 import net.zhaiji.shatter.client.hud.HudProfile;
 import net.zhaiji.shatter.client.hud.HudProfiles;
+import org.jspecify.annotations.Nullable;
 
-import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -140,7 +140,7 @@ final class HudProfileRules {
         var connection = Minecraft.getInstance().getConnection();
         var levels = connection == null || connection.levels().isEmpty()
                 ? List.of(Level.OVERWORLD, Level.NETHER, Level.END) : connection.levels();
-        Set<String> available = levels.stream().map(level -> level.location().toString()).collect(Collectors.toSet());
+        Set<String> available = levels.stream().map(level -> level.identifier().toString()).collect(Collectors.toSet());
         List<String> retained = new ArrayList<>();
         for (Rule rule : HudProfiles.rules()) {
             if (rule.type() == Type.DIMENSION) {
@@ -190,7 +190,7 @@ final class HudProfileRules {
             this.profile = HudProfiles.get(initial.profileId());
             this.type = initial.type();
             var level = Minecraft.getInstance().level;
-            this.dimension = initial.dimension().isEmpty() ? (level == null ? Level.OVERWORLD : level.dimension()).location().toString() : initial.dimension();
+            this.dimension = initial.dimension().isEmpty() ? (level == null ? Level.OVERWORLD : level.dimension()).identifier().toString() : initial.dimension();
             this.enabled = initial.enabled();
         }
 

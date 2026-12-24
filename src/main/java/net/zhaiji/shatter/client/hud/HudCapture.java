@@ -1,15 +1,14 @@
 package net.zhaiji.shatter.client.hud;
 
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
-import net.neoforged.neoforge.client.gui.GuiLayerManager;
+import net.minecraft.util.Util;
 import net.zhaiji.shatter.client.scale.ScaleDraft;
+import org.jetbrains.annotations.Nullable;
 
-import javax.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -115,7 +114,7 @@ public final class HudCapture {
         SESSION.record(id, box, Util.getMillis());
     }
 
-    public static void renderHint(GuiGraphics graphics) {
+    public static void renderHint(GuiGraphicsExtractor graphics) {
         Minecraft minecraft = Minecraft.getInstance();
         if (!active() || minecraft.options.hideGui || minecraft.screen != null) {
             return;
@@ -124,13 +123,15 @@ public final class HudCapture {
         int count = SESSION.records.size();
         Component hint = seconds == 0 ? Component.translatable("shatter.hud.capture.active", count)
                 : Component.translatable("shatter.hud.capture.timed", seconds, count);
-        graphics.pose().pushPose();
-        try {
-            graphics.pose().translate(0, 0, GuiLayerManager.Z_SEPARATION * (minecraft.gui.getLayerCount() - 1) + 1);
-            graphics.drawString(minecraft.font, hint, 4, 4, 0xFFFFFFFF);
-        } finally {
-            graphics.pose().popPose();
+        graphics.nextStratum();
+        int top = 4;
+        if (minecraft.debugEntries.isOverlayVisible()) {
+            boolean besideHotbar = minecraft.font.width(hint) + 8 <= graphics.guiWidth() / 2 - 92;
+            var debug = minecraft.gui.getDebugOverlay();
+            boolean charts = debug.showFpsCharts() || debug.showNetworkCharts();
+            top = Math.max(4, graphics.guiHeight() - (charts ? 86 : besideHotbar ? 14 : 56));
         }
+        graphics.text(minecraft.font, hint, 4, top, 0xFFFFFFFF);
     }
 
     static final class Entry {

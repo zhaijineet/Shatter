@@ -2,16 +2,19 @@ package net.zhaiji.shatter.client.screen;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.MouseHandler;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.Util;
 import net.neoforged.fml.ModList;
 import net.zhaiji.shatter.Shatter;
 import net.zhaiji.shatter.client.hud.HudBox;
@@ -44,12 +47,12 @@ final class HudPanelList extends AbstractWidget {
     private static final int EYE_FRAME_SIZE = 15;
     private static final int EYE_SPRITE_WIDTH = 11;
     private static final int EYE_SPRITE_HEIGHT = 9;
-    private static final ResourceLocation EYE = ResourceLocation.fromNamespaceAndPath(Shatter.MOD_ID, "eye");
-    private static final ResourceLocation EYE_OFF = ResourceLocation.fromNamespaceAndPath(Shatter.MOD_ID, "eye_off");
-    private static final ResourceLocation LOCK_OFF = ResourceLocation.fromNamespaceAndPath(Shatter.MOD_ID, "lock_off");
-    private static final ResourceLocation BACKGROUND = ResourceLocation.withDefaultNamespace("textures/gui/inworld_menu_list_background.png");
-    private static final ResourceLocation SCROLLER = ResourceLocation.withDefaultNamespace("widget/scroller");
-    private static final ResourceLocation TRACK = ResourceLocation.withDefaultNamespace("widget/scroller_background");
+    private static final Identifier EYE = Identifier.fromNamespaceAndPath(Shatter.MOD_ID, "eye");
+    private static final Identifier EYE_OFF = Identifier.fromNamespaceAndPath(Shatter.MOD_ID, "eye_off");
+    private static final Identifier LOCK_OFF = Identifier.fromNamespaceAndPath(Shatter.MOD_ID, "lock_off");
+    private static final Identifier BACKGROUND = Identifier.withDefaultNamespace("textures/gui/inworld_menu_list_background.png");
+    private static final Identifier SCROLLER = Identifier.withDefaultNamespace("widget/scroller");
+    private static final Identifier TRACK = Identifier.withDefaultNamespace("widget/scroller_background");
     private final Minecraft minecraft = Minecraft.getInstance();
     private final HudEditor editor;
     private final Map<View, Set<String>> folds = Map.of(View.MOD, new HashSet<>(), View.RELATION, new HashSet<>(), View.CAPTURE, new HashSet<>());
@@ -551,15 +554,15 @@ final class HudPanelList extends AbstractWidget {
     }
 
     @Override
-    protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+    protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         if (this.pressed == null && !this.scrolling && !this.ids.equals(this.available())) {
             this.refresh();
         }
         int screenWidth = graphics.guiWidth();
-        Screen.renderMenuBackgroundTexture(graphics, BACKGROUND, 0, this.getY() - 4, 0, this.first * ROW_HEIGHT, screenWidth, this.footer - this.getY() + 4);
+        Screen.extractMenuBackgroundTexture(graphics, BACKGROUND, 0, this.getY() - 4, 0, this.first * ROW_HEIGHT, screenWidth, this.footer - this.getY() + 4);
         graphics.fill(0, this.getY() - 4, screenWidth, this.footer, 0x90000000);
-        Screen.renderMenuBackgroundTexture(graphics, Screen.INWORLD_HEADER_SEPARATOR, 0, this.getY() - 6, 0, 0, screenWidth, 2);
-        Screen.renderMenuBackgroundTexture(graphics, Screen.INWORLD_FOOTER_SEPARATOR, 0, this.footer, 0, 0, screenWidth, 2);
+        Screen.extractMenuBackgroundTexture(graphics, Screen.INWORLD_HEADER_SEPARATOR, 0, this.getY() - 6, 0, 0, screenWidth, 2);
+        Screen.extractMenuBackgroundTexture(graphics, Screen.INWORLD_FOOTER_SEPARATOR, 0, this.footer, 0, 0, screenWidth, 2);
         int left = this.getX();
         int right = this.getRight();
         Row hovered = this.at(mouseX, mouseY);
@@ -571,8 +574,9 @@ final class HudPanelList extends AbstractWidget {
         }
         if (this.rows.isEmpty()) {
             String empty = this.view == View.CAPTURE && this.search.empty() && HudCapture.ids().isEmpty() ? "capture_empty" : "empty";
-            graphics.drawCenteredString(this.minecraft.font, text(empty), left + this.width / 2, this.getY() + 8, 0xAAAAAA);
+            graphics.centeredText(this.minecraft.font, text(empty), left + this.width / 2, this.getY() + 8, 0xFFAAAAAA);
         }
+        var renderer = graphics.textRenderer();
         for (int index = this.first; index < Math.min(this.rows.size(), this.first + this.capacity); index++) {
             Row row = this.rows.get(index);
             int top = this.getY() + (index - this.first) * ROW_HEIGHT;
@@ -587,7 +591,7 @@ final class HudPanelList extends AbstractWidget {
                 graphics.fill(left, top, right - SCROLLBAR_WIDTH, top + ROW_HEIGHT - 1, background);
             }
             if (this.isFocused() && this.cursor == index) {
-                graphics.renderOutline(left, top, this.width - SCROLLBAR_WIDTH, ROW_HEIGHT - 1, 0xFFFFFFFF);
+                graphics.outline(left, top, this.width - SCROLLBAR_WIDTH, ROW_HEIGHT - 1, 0xFFFFFFFF);
             }
             int start = left + 4 + this.indent(row);
             if (this.expandable(row)) {
@@ -629,30 +633,32 @@ final class HudPanelList extends AbstractWidget {
             } else if (!row.group && !editable) {
                 Component marker = text("read_only");
                 end -= this.minecraft.font.width(marker) + 3;
-                graphics.drawString(this.minecraft.font, marker, end + 3, top + 4, 0xAAAAAA);
+                graphics.text(this.minecraft.font, marker, end + 3, top + 4, 0xFFAAAAAA);
             }
-            Component label = this.label(row);
-            AbstractWidget.renderScrollingString(graphics, this.minecraft.font, label, start, start, top, end, top + ROW_HEIGHT, color);
+            if (end > start) {
+                Component label = this.label(row);
+                renderer.acceptScrolling(color == 0xFFFFFF ? label : label.copy().withColor(color), start, start, end, top, top + ROW_HEIGHT);
+            }
         }
         if (this.maximum() > 0) {
             int thumb = this.thumbHeight();
             int top = this.getY() + (this.height - thumb) * this.first / this.maximum();
-            graphics.blitSprite(TRACK, right - SCROLLBAR_WIDTH, this.getY(), SCROLLBAR_WIDTH, this.height);
-            graphics.blitSprite(SCROLLER, right - SCROLLBAR_WIDTH, top, SCROLLBAR_WIDTH, thumb);
+            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, TRACK, right - SCROLLBAR_WIDTH, this.getY(), SCROLLBAR_WIDTH, this.height);
+            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, SCROLLER, right - SCROLLBAR_WIDTH, top, SCROLLBAR_WIDTH, thumb);
         }
         if (hovered != null && !hovered.group && this.minecraft.screen != null && Util.getMillis() >= this.tooltipTime) {
             if (target == Target.EYE) {
                 Component message = this.hiddenByParent(hovered.id) ? text("parent_hidden") : text(this.hidden(hovered.id) ? "show" : "hide");
-                this.minecraft.screen.setTooltipForNextRenderPass(message);
+                graphics.setTooltipForNextFrame(Tooltip.splitTooltip(minecraft, message), mouseX, mouseY);
                 return;
             }
             if (target == Target.RESTORE || target == Target.DETACH) {
-                this.minecraft.screen.setTooltipForNextRenderPass(this.relations.get(hovered.id).hint(target == Target.RESTORE));
+                graphics.setTooltipForNextFrame(Tooltip.splitTooltip(minecraft, this.relations.get(hovered.id).hint(target == Target.RESTORE)), mouseX, mouseY);
                 return;
             }
             if (target == Target.LOCK && this.canLock(hovered.id)) {
                 String root = this.editor.layout().root(hovered.id);
-                this.minecraft.screen.setTooltipForNextRenderPass(text(this.locked(root) ? "unlock" : "lock", HudPanel.name(root, this.groupName(root))));
+                graphics.setTooltipForNextFrame(Tooltip.splitTooltip(minecraft, text(this.locked(root) ? "unlock" : "lock", HudPanel.name(root, this.groupName(root)))), mouseX, mouseY);
                 return;
             }
             List<Component> details = new ArrayList<>();
@@ -693,15 +699,15 @@ final class HudPanelList extends AbstractWidget {
                 details.add(Component.literal(hovered.id).withStyle(ChatFormatting.DARK_GRAY));
             }
             if (!details.isEmpty()) {
-                this.minecraft.screen.setTooltipForNextRenderPass(CommonComponents.joinLines(details));
+                graphics.setTooltipForNextFrame(Tooltip.splitTooltip(minecraft, CommonComponents.joinLines(details)), mouseX, mouseY);
             }
         }
     }
 
-    private static void drawAction(GuiGraphics graphics, int left, int top, boolean restore, boolean enabled, boolean hovered) {
+    private static void drawAction(GuiGraphicsExtractor graphics, int left, int top, boolean restore, boolean enabled, boolean hovered) {
         int color = enabled ? 0xFFFFFFFF : 0xFF777777;
         if (hovered && enabled) {
-            graphics.renderOutline(left + 1, top + 1, 15, 15, color);
+            graphics.outline(left + 1, top + 1, 15, 15, color);
         }
         if (restore) {
             graphics.fill(left + 5, top + 5, left + 12, top + 7, color);
@@ -715,24 +721,24 @@ final class HudPanelList extends AbstractWidget {
         }
     }
 
-    private static void drawLock(GuiGraphics graphics, int left, int top, boolean locked, boolean hovered) {
+    private static void drawLock(GuiGraphicsExtractor graphics, int left, int top, boolean locked, boolean hovered) {
         if (hovered) {
-            graphics.renderOutline(left + 1, top + 1, 15, 15, 0xFFFFFFFF);
+            graphics.outline(left + 1, top + 1, 15, 15, 0xFFFFFFFF);
         }
         if (locked) {
             HudCanvas.drawLock(graphics, left + 4, top + 4);
         } else {
-            graphics.blitSprite(LOCK_OFF, left + 4, top + 4, 9, 10);
+            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, LOCK_OFF, left + 4, top + 4, 9, 10);
         }
     }
 
-    private static void drawEye(GuiGraphics graphics, int left, int top, boolean hidden, boolean hovered) {
+    private static void drawEye(GuiGraphicsExtractor graphics, int left, int top, boolean hidden, boolean hovered) {
         int frameLeft = left + (EYE_WIDTH - EYE_FRAME_SIZE) / 2;
         int frameTop = top + (ROW_HEIGHT - EYE_FRAME_SIZE) / 2;
         if (hovered) {
-            graphics.renderOutline(frameLeft, frameTop, EYE_FRAME_SIZE, EYE_FRAME_SIZE, 0xFFFFFFFF);
+            graphics.outline(frameLeft, frameTop, EYE_FRAME_SIZE, EYE_FRAME_SIZE, 0xFFFFFFFF);
         }
-        graphics.blitSprite(hidden ? EYE_OFF : EYE, frameLeft + (EYE_FRAME_SIZE - EYE_SPRITE_WIDTH) / 2,
+        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, hidden ? EYE_OFF : EYE, frameLeft + (EYE_FRAME_SIZE - EYE_SPRITE_WIDTH) / 2,
                 frameTop + (EYE_FRAME_SIZE - EYE_SPRITE_HEIGHT) / 2, EYE_SPRITE_WIDTH, EYE_SPRITE_HEIGHT);
     }
 
@@ -813,7 +819,7 @@ final class HudPanelList extends AbstractWidget {
             return this.activate(row, lock);
         }
         long now = Util.getMillis();
-        if (row.id.equals(previous) && now - this.clickTime <= 250 && Math.hypot(mouseX - this.clickX, mouseY - this.clickY) < 4) {
+        if (row.id.equals(previous) && now - this.clickTime <= MouseHandler.DOUBLE_CLICK_THRESHOLD_MS && Math.hypot(mouseX - this.clickX, mouseY - this.clickY) < 4) {
             if (this.followers) {
                 return this.editor.selectFollower(row.id);
             }

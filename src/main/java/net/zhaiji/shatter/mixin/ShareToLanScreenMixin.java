@@ -7,12 +7,11 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ShareToLanScreen;
 import net.minecraft.world.level.GameType;
 import net.zhaiji.shatter.client.scale.ScreenInput;
+import org.jetbrains.annotations.Nullable;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-
-import javax.annotation.Nullable;
 
 @Mixin(ShareToLanScreen.class)
 public abstract class ShareToLanScreenMixin {

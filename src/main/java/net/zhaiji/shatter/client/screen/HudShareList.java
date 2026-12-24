@@ -1,14 +1,14 @@
 package net.zhaiji.shatter.client.screen;
 
-import com.mojang.blaze3d.platform.InputConstants;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ObjectSelectionList;
-import net.minecraft.client.gui.navigation.CommonInputs;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
 import net.zhaiji.shatter.client.hud.HudLayout;
 import net.zhaiji.shatter.client.hud.HudLayoutJson;
 import net.zhaiji.shatter.client.hud.HudRule;
@@ -67,7 +67,7 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
             if (!members.isEmpty()) {
                 String mod = members.getFirst().element.mod();
                 this.addEntry(new Row(Component.literal(mod + " (" + members.size() + ")"), null, members));
-                this.children().addAll(members);
+                members.forEach(this::addEntry);
                 members.forEach(member -> this.matches.add(member.element.id()));
             }
         }
@@ -100,16 +100,16 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
     }
 
     @Override
-    protected boolean isSelectedItem(int index) {
-        return this.isFocused() && super.isSelectedItem(index);
+    protected boolean entriesCanBeSelected() {
+        return this.isFocused();
     }
 
     @Override
-    protected void ensureVisible(Row row) {
-        if (this.height < this.itemHeight * 3 + 8) {
+    protected void scrollToEntry(Row row) {
+        if (this.height < this.defaultEntryHeight * 3 + 8) {
             this.centerScrollOn(row);
         } else {
-            super.ensureVisible(row);
+            super.scrollToEntry(row);
         }
     }
 
@@ -135,14 +135,17 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
 
         private void activate() {
             if (!this.members.isEmpty()) {
-                int start = children().indexOf(this) + 1;
+                List<Row> visible = new ArrayList<>(children());
+                int start = visible.indexOf(this) + 1;
                 if (this.expanded) {
-                    children().subList(start, start + this.members.size()).clear();
+                    visible.subList(start, start + this.members.size()).clear();
                 } else {
-                    children().addAll(start, this.members);
+                    visible.addAll(start, this.members);
                 }
                 this.expanded = !this.expanded;
-                clampScrollAmount();
+                replaceEntries(visible);
+                refreshScrollAmount();
+                setSelected(this);
             } else if (this.element != null) {
                 if (!checked.remove(this.element.id())) {
                     checked.add(this.element.id());
@@ -150,7 +153,7 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
                 if (!this.matches()) {
                     int index = children().indexOf(this);
                     refresh();
-                    HudShareList.this.setFocused(getEntry(Math.min(index, getItemCount() - 1)));
+                    HudShareList.this.setFocused(children().get(Math.min(index, getItemCount() - 1)));
                 } else {
                     changed.run();
                 }
@@ -158,25 +161,27 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
         }
 
         @Override
-        public void render(GuiGraphics graphics, int index, int top, int left, int width, int height,
-                           int mouseX, int mouseY, boolean hovered, float partialTick) {
+        public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float partialTick) {
+            int left = this.getContentX();
+            int top = this.getContentY();
+            int height = this.getContentHeight();
             if (this.element != null && checked.contains(this.element.id())) {
-                graphics.fill(left, top, left + width - 4, top + height, hovered ? 0x66FFFFFF : 0x50FFFFFF);
+                graphics.fill(left, top, this.getContentRight(), top + height, hovered ? 0x66FFFFFF : 0x50FFFFFF);
                 graphics.fill(left, top, left + 2, top + height, 0xFFFFFFFF);
             } else if (hovered) {
-                graphics.fill(left, top, left + width - 4, top + height, 0x30FFFFFF);
+                graphics.fill(left, top, this.getContentRight(), top + height, 0x30FFFFFF);
             }
             if (!this.members.isEmpty()) {
                 ListArrow.draw(graphics, left + 4, top, height, this.expanded);
             }
             int start = left + 4 + ListArrow.COLUMN_WIDTH;
-            AbstractWidget.renderScrollingString(graphics, minecraft.font, this.label, start, start, top, left + width - 8, top + height, 0xFFFFFF);
+            graphics.textRenderer().acceptScrolling(this.label, start, start, this.getContentRight() - 4, top, top + height);
             if (hovered && this.element != null) {
                 if (hoveredRow != this) {
                     hoveredRow = this;
                     tooltipTime = Util.getMillis() + 450;
                 } else if (minecraft.screen != null && Util.getMillis() >= tooltipTime) {
-                    minecraft.screen.setTooltipForNextRenderPass(Component.literal(this.element.id()));
+                    graphics.setTooltipForNextFrame(Tooltip.splitTooltip(minecraft, Component.literal(this.element.id())), mouseX, mouseY);
                 }
             }
         }
@@ -192,14 +197,15 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
         }
 
         @Override
-        public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            this.pressed = button == 0;
+        public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+            this.pressed = event.button() == 0;
             return this.pressed;
         }
 
         @Override
-        public boolean mouseReleased(double mouseX, double mouseY, int button) {
-            boolean activate = this.pressed && button == 0 && HudShareList.this.isMouseOver(mouseX, mouseY) && this.isMouseOver(mouseX, mouseY);
+        public boolean mouseReleased(MouseButtonEvent event) {
+            boolean activate = this.pressed && event.button() == 0 && HudShareList.this.isMouseOver(event.x(), event.y())
+                    && this.isMouseOver(event.x(), event.y());
             this.pressed = false;
             if (activate) {
                 this.activate();
@@ -208,13 +214,13 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
         }
 
         @Override
-        public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-            if (CommonInputs.selected(keyCode)) {
+        public boolean keyPressed(KeyEvent event) {
+            if (event.isSelection()) {
                 this.activate();
                 return true;
             }
-            if (!this.members.isEmpty() && (keyCode == InputConstants.KEY_LEFT || keyCode == InputConstants.KEY_RIGHT)) {
-                if (this.expanded != (keyCode == InputConstants.KEY_RIGHT)) {
+            if (!this.members.isEmpty() && (event.isLeft() || event.isRight())) {
+                if (this.expanded != event.isRight()) {
                     this.activate();
                 }
                 return true;

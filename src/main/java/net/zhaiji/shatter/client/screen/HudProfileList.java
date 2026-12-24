@@ -1,14 +1,16 @@
 package net.zhaiji.shatter.client.screen;
 
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.MouseHandler;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.ObjectSelectionList;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
+import org.jetbrains.annotations.Nullable;
 
-import javax.annotation.Nullable;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
@@ -56,7 +58,7 @@ final class HudProfileList extends ObjectSelectionList<HudProfileList.Row> {
     void onSelect(int initial, IntConsumer select) {
         this.select = select;
         if (!this.children().isEmpty()) {
-            Row row = this.getEntry(Math.clamp(initial, 0, this.getItemCount() - 1));
+            Row row = this.children().get(Math.clamp(initial, 0, this.getItemCount() - 1));
             this.setSelected(row);
             this.centerScrollOn(row);
         }
@@ -78,59 +80,60 @@ final class HudProfileList extends ObjectSelectionList<HudProfileList.Row> {
     }
 
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        boolean handled = super.mouseClicked(mouseX, mouseY, button);
-        Row row = handled && button == 0 ? this.getEntryAtPosition(mouseX, mouseY) : null;
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClicked) {
+        boolean handled = super.mouseClicked(event, doubleClicked);
+        Row row = handled && event.button() == 0 ? this.getEntryAtPosition(event.x(), event.y()) : null;
         Button action = row == null ? null : this.doubleClick.get();
         if (action == null || !action.isActive() || !this.minecraft.isWindowActive()) {
             this.cancelClick();
         } else {
-            this.pressed = new Click(row, mouseX, mouseY, Util.getMillis());
+            this.pressed = new Click(row, event.x(), event.y(), Util.getMillis());
         }
         return handled;
     }
 
-    private boolean overPressedRow(double mouseX, double mouseY) {
-        return this.isMouseOver(mouseX, mouseY) && this.pressed.matches(this.getEntryAtPosition(mouseX, mouseY), mouseX, mouseY);
+    private boolean overPressedRow(MouseButtonEvent event) {
+        return this.isMouseOver(event.x(), event.y()) && this.pressed.matches(this.getEntryAtPosition(event.x(), event.y()), event.x(), event.y());
     }
 
     @Override
-    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        if (this.pressed != null && !this.overPressedRow(mouseX, mouseY)) {
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (this.pressed != null && !this.overPressedRow(event)) {
             this.cancelClick();
         }
-        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+        return super.mouseDragged(event, dragX, dragY);
     }
 
     @Override
-    public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        if (this.pressed == null || button != 0) {
-            return super.mouseReleased(mouseX, mouseY, button);
+    public boolean mouseReleased(MouseButtonEvent event) {
+        boolean handled = super.mouseReleased(event);
+        if (this.pressed == null || event.button() != 0) {
+            return handled;
         }
         long now = Util.getMillis();
         Row row = this.pressed.row;
         boolean valid = this.minecraft.isWindowActive() && this.getFocused() == row && this.getSelected() == row
-                && this.overPressedRow(mouseX, mouseY) && now - this.pressed.time <= DOUBLE_CLICK_THRESHOLD_MS;
+                && this.overPressedRow(event) && now - this.pressed.time <= MouseHandler.DOUBLE_CLICK_THRESHOLD_MS;
         Click previous = this.lastClick;
         this.cancelClick();
         Button action = valid ? this.doubleClick.get() : null;
         if (action != null && action.isActive()) {
-            if (previous != null && previous.matches(row, mouseX, mouseY) && now - previous.time <= DOUBLE_CLICK_THRESHOLD_MS) {
+            if (previous != null && previous.matches(row, event.x(), event.y()) && now - previous.time <= MouseHandler.DOUBLE_CLICK_THRESHOLD_MS) {
                 action.playDownSound(this.minecraft.getSoundManager());
-                action.onPress();
+                action.onPress(event);
             } else {
-                this.lastClick = new Click(row, mouseX, mouseY, now);
+                this.lastClick = new Click(row, event.x(), event.y(), now);
             }
         }
         return true;
     }
 
     @Override
-    protected void ensureVisible(Row row) {
-        if (this.height < this.itemHeight * 3 + 8) {
+    protected void scrollToEntry(Row row) {
+        if (this.height < this.defaultEntryHeight * 3 + 8) {
             this.centerScrollOn(row);
         } else {
-            super.ensureVisible(row);
+            super.scrollToEntry(row);
         }
     }
 
@@ -156,25 +159,27 @@ final class HudProfileList extends ObjectSelectionList<HudProfileList.Row> {
         }
 
         @Override
-        public void render(GuiGraphics graphics, int index, int top, int left, int width, int height,
-                           int mouseX, int mouseY, boolean hovered, float partialTick) {
+        public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float partialTick) {
+            int left = this.getContentX();
+            int top = this.getContentY();
+            int height = this.getContentHeight();
             if (hovered) {
-                graphics.fill(left, top, left + width - 4, top + height, 0x32FFFFFF);
+                graphics.fill(left, top, this.getContentRight(), top + height, 0x32FFFFFF);
                 if (hoveredRow != this) {
                     hoveredRow = this;
                     tooltipTime = Util.getMillis() + 450;
                 } else if (this.tooltip != null && minecraft.screen != null && Util.getMillis() >= tooltipTime) {
-                    minecraft.screen.setTooltipForNextRenderPass(this.tooltip);
+                    graphics.setTooltipForNextFrame(Tooltip.splitTooltip(minecraft, this.tooltip), mouseX, mouseY);
                 }
             }
-            int right = left + width - 8;
+            var renderer = graphics.textRenderer();
+            int right = this.getContentRight() - 4;
             if (this.detail != null) {
-                int start = right - Math.min(width / 2, minecraft.font.width(this.detail));
-                AbstractWidget.renderScrollingString(graphics, minecraft.font, this.detail, start, top, right, top + height, 0xCCCCCC);
+                int start = right - Math.min(this.getWidth() / 2, minecraft.font.width(this.detail));
+                renderer.acceptScrollingWithDefaultCenter(this.detail.copy().withColor(0xCCCCCC), start, right, top, top + height);
                 right = start - 6;
             }
-            AbstractWidget.renderScrollingString(graphics, minecraft.font, this.label, left + 4,
-                    left + 4, top, right, top + height, 0xFFFFFF);
+            renderer.acceptScrolling(this.label, left + 4, left + 4, right, top, top + height);
         }
 
         @Override

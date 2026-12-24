@@ -2,8 +2,8 @@ package net.zhaiji.shatter.client.screen;
 
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import org.jspecify.annotations.Nullable;
 
-import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;

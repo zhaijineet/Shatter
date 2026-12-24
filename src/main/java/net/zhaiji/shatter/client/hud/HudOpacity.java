@@ -1,139 +1,138 @@
 package net.zhaiji.shatter.client.hud;
 
+import com.mojang.blaze3d.pipeline.ColorTargetState;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.renderer.ShaderInstance;
-import net.neoforged.neoforge.client.GlStateBackup;
-import org.lwjgl.opengl.ARBImaging;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL13;
-import org.lwjgl.opengl.GL14;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
+import net.minecraft.client.gui.render.TextureSetup;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.state.WindowRenderState;
+import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
+import net.minecraft.client.renderer.state.gui.GuiRenderState;
+import net.minecraft.resources.Identifier;
+import net.zhaiji.shatter.Shatter;
+import net.zhaiji.shatter.mixin.GuiGraphicsMixin;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Optional;
+import java.util.OptionalInt;
 
 /**
- * 用同一帧绘制前的背景淡化图层，兼容自行改色、反色和分批提交的绘制。
+ * 在实际绘制时把图层与同帧背景混合，兼容反色、物品、文字及第三方管线。
  */
-final class HudOpacity {
-    private static int texture;
-    private static int width;
-    private static int height;
-    private static boolean drawing;
+public final class HudOpacity implements GuiElementRenderState {
+    private static final ScreenRectangle AREA = new ScreenRectangle(0, 0, 1, 1);
+    public static final HudOpacity START = new HudOpacity(0);
+    private static TextureTarget background;
+    private static GuiRenderState pending;
+    private final int color;
 
-    private HudOpacity() {}
+    private HudOpacity(double opacity) {
+        color = (int) Math.round((1 - opacity) * 255) << 24 | 0xFFFFFF;
+    }
 
-    static void release() {
-        if (texture != 0 && !drawing) {
-            GlStateManager._deleteTexture(texture);
-            texture = 0;
+    static void draw(GuiGraphicsExtractor graphics, double opacity, Runnable render) {
+        GuiRenderState previous = pending;
+        pending = ((GuiGraphicsMixin) graphics).shatter$getGuiRenderState();
+        try {
+            render.run();
+            if (pending == null) {
+                graphics.nextStratum();
+                graphics.submitGuiElementRenderState(new HudOpacity(opacity));
+                graphics.nextStratum();
+            }
+        } finally {
+            pending = previous;
         }
     }
 
-    static void draw(GuiGraphics graphics, double opacity, Runnable render) {
-        Minecraft minecraft = Minecraft.getInstance();
-        ShaderInstance shader = minecraft.gameRenderer.blitShader;
-        RenderTarget target = minecraft.getMainRenderTarget();
-        // 不切换第三方帧缓冲，也不尝试从未知尺寸或多采样的目标复制像素。
-        if (drawing || shader == null || target.frameBufferId != GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)
-                || target.frameBufferId != GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING)
-                || GL11.glGetInteger(GL13.GL_SAMPLES) > 0 || GlStateManager.Viewport.x() != 0 || GlStateManager.Viewport.y() != 0
-                || GlStateManager.Viewport.width() != target.viewWidth || GlStateManager.Viewport.height() != target.viewHeight) {
-            render.run();
+    // 直到第一次真实提交才分层；未显示的图层无需复制背景。
+    static void begin(GuiRenderState state) {
+        if (pending == state) {
+            pending = null;
+            state.nextStratum();
+            state.addGuiElement(START);
+            state.nextStratum();
+        }
+    }
+
+    public static void release() {
+        if (background != null) {
+            background.destroyBuffers();
+            background = null;
+        }
+    }
+
+    private static final class Background {
+        static final RenderPipeline COPY = RenderPipeline.builder()
+                .withLocation(Identifier.fromNamespaceAndPath(Shatter.MOD_ID, "pipeline/hud_background"))
+                .withVertexShader("core/screenquad")
+                .withFragmentShader("core/blit_screen")
+                .withSampler("InSampler")
+                .withColorTargetState(new ColorTargetState(Optional.empty(), ColorTargetState.WRITE_COLOR))
+                .withVertexFormat(DefaultVertexFormat.EMPTY, VertexFormat.Mode.TRIANGLES)
+                .build();
+    }
+
+    public static void copy(RenderTarget target) {
+        // 世界背景的alpha可能为零；只取RGB，避免原版GUI着色器丢弃这些像素。
+        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                () -> "Shatter HUD background", background.getColorTextureView(), OptionalInt.of(0xFF000000))) {
+            pass.setPipeline(Background.COPY);
+            RenderSystem.bindDefaultUniforms(pass);
+            pass.bindTexture("InSampler", target.getColorTextureView(), RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+            pass.draw(0, 3);
+        }
+    }
+
+    @Override
+    public ScreenRectangle bounds() {
+        return AREA;
+    }
+
+    @Override
+    @Nullable
+    public ScreenRectangle scissorArea() {
+        return this == START ? ScreenRectangle.empty() : null;
+    }
+
+    @Override
+    public RenderPipeline pipeline() {
+        return RenderPipelines.GUI_TEXTURED;
+    }
+
+    @Override
+    public TextureSetup textureSetup() {
+        RenderTarget target = Minecraft.getInstance().getMainRenderTarget();
+        if (background == null) {
+            background = new TextureTarget("Shatter HUD background", target.width, target.height, false);
+        } else if (background.width != target.width || background.height != target.height) {
+            background.resize(target.width, target.height);
+        }
+        return TextureSetup.singleTexture(background.getColorTextureView(), RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+    }
+
+    @Override
+    public void buildVertices(VertexConsumer consumer) {
+        // 起点使用独立纹理和空裁剪强制前一批次结束，自身不生成网格。
+        if (this == START) {
             return;
         }
-        drawing = true;
-        try {
-            flush(graphics);
-            copy(target.viewWidth, target.viewHeight);
-            render.run();
-            flush(graphics);
-            if (target.frameBufferId == GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)) {
-                blend(shader, (float) opacity);
-            }
-        } finally {
-            drawing = false;
-        }
-    }
-
-    static GlStateBackup backup() {
-        GlStateBackup state = new GlStateBackup();
-        RenderSystem.backupGlState(state);
-        return state;
-    }
-
-    private static void flush(GuiGraphics graphics) {
-        GlStateBackup state = backup();
-        try {
-            graphics.flush();
-        } finally {
-            RenderSystem.restoreGlState(state);
-        }
-    }
-
-    private static void copy(int targetWidth, int targetHeight) {
-        int binding = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        try {
-            if (texture == 0 || width != targetWidth || height != targetHeight) {
-                if (texture == 0) {
-                    texture = GlStateManager._genTexture();
-                }
-                width = targetWidth;
-                height = targetHeight;
-                GlStateManager._bindTexture(texture);
-                GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-                GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-                GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, width, height, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, null);
-            }
-            GlStateManager._bindTexture(texture);
-            GlStateManager._glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
-        } finally {
-            GlStateManager._bindTexture(binding);
-        }
-    }
-
-    private static void blend(ShaderInstance shader, float opacity) {
-        GlStateBackup state = backup();
-        float[] color = new float[4];
-        GL11.glGetFloatv(ARBImaging.GL_BLEND_COLOR, color);
-        int colorEquation = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB);
-        int alphaEquation = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA);
-        int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        int unit = GlStateManager._getActiveTexture();
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-        int binding = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        try {
-            RenderSystem.disableDepthTest();
-            RenderSystem.disableScissor();
-            RenderSystem.disableColorLogicOp();
-            RenderSystem.colorMask(true, true, true, true);
-            RenderSystem.enableBlend();
-            RenderSystem.blendEquation(GL14.GL_FUNC_ADD);
-            GL14.glBlendColor(0, 0, 0, opacity);
-            RenderSystem.blendFuncSeparate(GL14.GL_ONE_MINUS_CONSTANT_ALPHA, GL14.GL_CONSTANT_ALPHA,
-                    GL14.GL_ONE_MINUS_CONSTANT_ALPHA, GL14.GL_CONSTANT_ALPHA);
-            shader.setSampler("DiffuseSampler", texture);
-            shader.apply();
-            BufferBuilder buffer = RenderSystem.renderThreadTesselator().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
-            buffer.addVertex(0, 0, 0);
-            buffer.addVertex(1, 0, 0);
-            buffer.addVertex(1, 1, 0);
-            buffer.addVertex(0, 1, 0);
-            BufferUploader.draw(buffer.buildOrThrow());
-        } finally {
-            shader.clear();
-            GlStateManager._glUseProgram(program);
-            GlStateManager._bindTexture(binding);
-            GlStateManager._activeTexture(unit);
-            GL14.glBlendColor(color[0], color[1], color[2], color[3]);
-            GL20.glBlendEquationSeparate(colorEquation, alphaEquation);
-            RenderSystem.restoreGlState(state);
-        }
+        WindowRenderState window = Minecraft.getInstance().gameRenderer.getGameRenderState().windowRenderState;
+        float width = (float) window.width / window.guiScale;
+        float height = (float) window.height / window.guiScale;
+        consumer.addVertex(0, 0, 0).setUv(0, 1).setColor(color);
+        consumer.addVertex(0, height, 0).setUv(0, 0).setColor(color);
+        consumer.addVertex(width, height, 0).setUv(1, 0).setColor(color);
+        consumer.addVertex(width, 0, 0).setUv(1, 1).setColor(color);
     }
 }

@@ -23,8 +23,7 @@ import net.zhaiji.shatter.client.screen.HudProfilesScreen;
 import net.zhaiji.shatter.client.screen.ScaleAdjustmentScreen;
 import net.zhaiji.shatter.config.ShatterClientConfig;
 import net.zhaiji.shatter.mixin.GuiAccessor;
-
-import javax.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 public class ClientEventHandler {
     private static volatile boolean refreshRequested = true;
@@ -70,6 +69,9 @@ public class ClientEventHandler {
     }
 
     public static void handlerRegisterKeyMappingsEvent(RegisterKeyMappingsEvent event) {
+        event.registerCategory(KeyMappings.GENERAL_CATEGORY);
+        event.registerCategory(KeyMappings.HUD_CATEGORY);
+        event.registerCategory(KeyMappings.PROFILE_CATEGORY);
         event.register(KeyMappings.OPEN_SCALE_SCREEN);
         event.register(KeyMappings.PREVIEW);
         event.register(KeyMappings.UNDO);
@@ -90,7 +92,7 @@ public class ClientEventHandler {
 
     public static void handlerInputEvent$Key(InputEvent.Key event) {
         if (event.getAction() == InputConstants.PRESS) {
-            toggleWithShortcut(InputConstants.getKey(event.getKey(), event.getScanCode()), event.getModifiers());
+            toggleWithShortcut(InputConstants.getKey(event.getKeyEvent()), event.getModifiers());
         }
     }
 
@@ -146,12 +148,12 @@ public class ClientEventHandler {
             }
             target = HudProfiles.slotId(slot);
             if (target == null) {
-                minecraft.player.displayClientMessage(Component.translatable("shatter.scale.empty_slot", slot), true);
+                minecraft.player.sendOverlayMessage(Component.translatable("shatter.scale.empty_slot", slot));
                 return true;
             }
         }
         if (HudProfiles.automatic()) {
-            minecraft.player.displayClientMessage(Component.translatable("shatter.profiles.manual_required"), true);
+            minecraft.player.sendOverlayMessage(Component.translatable("shatter.profiles.manual_required"));
             return true;
         }
         if (!HudProfiles.wouldChangeSelection(target)) {
@@ -163,9 +165,9 @@ public class ClientEventHandler {
             HudTransition.switched(previous);
             Component name = HudProfilesScreen.name(HudProfiles.current());
             profileMessage = Component.translatable("shatter.scale.hud_profile", name);
-            minecraft.player.displayClientMessage(profileMessage, true);
+            minecraft.player.sendOverlayMessage(profileMessage);
         } catch (IllegalArgumentException | IllegalStateException failure) {
-            minecraft.player.displayClientMessage(Component.translatable("shatter.scale.switch_failed"), true);
+            minecraft.player.sendOverlayMessage(Component.translatable("shatter.scale.switch_failed"));
         }
         return true;
     }
@@ -197,7 +199,7 @@ public class ClientEventHandler {
                 || !ShatterClientConfig.SPEC.isLoaded() || !ShatterClientConfig.SHOW_SCALE_BUTTON.get()) {
             return;
         }
-        event.addListener(new Button(Button.builder(Component.literal("S"), button -> ScaleAdjustmentScreen.open(screen))
+        event.addListener(new Button.Plain(Button.builder(Component.literal("S"), button -> ScaleAdjustmentScreen.open(screen))
                 .width(20).tooltip(Tooltip.create(Component.translatable("shatter.scale.open_screen.tooltip")))) {
             @Override
             public int getX() {

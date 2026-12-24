@@ -1,21 +1,23 @@
 package net.zhaiji.shatter.client.screen;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.Util;
 import net.zhaiji.shatter.client.hud.HudProfiles;
 import net.zhaiji.shatter.client.hud.HudProfiles.Effect;
 import net.zhaiji.shatter.client.hud.HudTransform;
 import net.zhaiji.shatter.client.hud.HudTransition;
 import net.zhaiji.shatter.client.hud.HudTransition.Appearance;
-import net.zhaiji.shatter.mixin.AbstractSliderButtonAccessor;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -27,8 +29,8 @@ import static net.zhaiji.shatter.client.hud.HudProfiles.MIN_DURATION_MILLIS;
 import static net.zhaiji.shatter.client.screen.HudProfilesScreen.text;
 
 final class HudProfileEffects {
-    private static final ResourceLocation HEART = ResourceLocation.withDefaultNamespace("hud/heart/full");
-    private static final ResourceLocation CONTAINER = ResourceLocation.withDefaultNamespace("hud/heart/container");
+    private static final Identifier HEART = Identifier.withDefaultNamespace("hud/heart/full");
+    private static final Identifier CONTAINER = Identifier.withDefaultNamespace("hud/heart/container");
     private static final int STEPS = (MAX_DURATION_MILLIS - MIN_DURATION_MILLIS) / DURATION_STEP_MILLIS;
     private final HudProfilesScreen screen;
     private Effect effect = HudProfiles.effect();
@@ -46,8 +48,8 @@ final class HudProfileEffects {
         int rows = compact ? 4 : this.screen.height < 184 ? 5 : 6;
         this.screen.form(rows);
         this.screen.header(text("effects"), text("effects.hint"));
-        var choices = CycleButton.<Effect>builder(value -> text("effects." + value.name().toLowerCase(Locale.ROOT)))
-                .withValues(Effect.values()).withInitialValue(this.effect);
+        var choices = CycleButton.builder(value -> text("effects." + value.name().toLowerCase(Locale.ROOT)), this.effect)
+                .withValues(Effect.values());
         var selector = this.screen.cycle(rows - 1, text("effects.type"), choices, this::select);
         this.slider = new DurationSlider(selector);
         this.slider.visible = this.effect != Effect.NONE;
@@ -112,7 +114,7 @@ final class HudProfileEffects {
         return new Appearance(new HudTransform(scale, center - 40.5 * scale, middle - 4.5 * scale), 1);
     }
 
-    private void preview(GuiGraphics graphics, int left, int top, int width, int height) {
+    private void preview(GuiGraphicsExtractor graphics, int left, int top, int width, int height) {
         graphics.fill(left, top, left + width, top + height, 0x80000000);
         double middle = top + height / 2.0;
         double limit = Math.min((height - 2) / 9.0, width / 162.0);
@@ -122,19 +124,16 @@ final class HudProfileEffects {
         Appearance sample = HudTransition.interpolate(this.effect, progress, this.towardsRight ? small : large, this.towardsRight ? large : small);
         float scale = (float) sample.transform().scale();
         float alpha = (float) sample.opacity();
-        var sprites = Minecraft.getInstance().getGuiSprites();
-        var container = sprites.getSprite(CONTAINER);
-        var heart = sprites.getSprite(HEART);
-        graphics.pose().pushPose();
+        graphics.pose().pushMatrix();
         try {
-            graphics.pose().translate(sample.transform().offsetX(), sample.transform().offsetY(), 0);
-            graphics.pose().scale(scale, scale, 1.0F);
+            graphics.pose().translate((float) sample.transform().offsetX(), (float) sample.transform().offsetY());
+            graphics.pose().scale(scale, scale);
             for (int index = 0; index < 10; index++) {
-                graphics.blit(index * 8, 0, 0, 9, 9, container, 1, 1, 1, alpha);
-                graphics.blit(index * 8, 0, 0, 9, 9, heart, 1, 1, 1, alpha);
+                graphics.blitSprite(RenderPipelines.GUI_TEXTURED, CONTAINER, index * 8, 0, 9, 9, alpha);
+                graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HEART, index * 8, 0, 9, 9, alpha);
             }
         } finally {
-            graphics.pose().popPose();
+            graphics.pose().popMatrix();
         }
     }
 
@@ -158,37 +157,36 @@ final class HudProfileEffects {
         }
 
         @Override
-        public void onRelease(double mouseX, double mouseY) {
-            super.onRelease(mouseX, mouseY);
+        public void onRelease(MouseButtonEvent event) {
+            super.onRelease(event);
             replay();
         }
 
         @Override
-        public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            if (button == InputConstants.MOUSE_BUTTON_RIGHT && this.isMouseOver(mouseX, mouseY)) {
+        public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+            if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && this.isMouseOver(event.x(), event.y())) {
                 Minecraft minecraft = Minecraft.getInstance();
                 // 原版容器在点击分发后设置焦点，等它完成再打开输入框。
-                minecraft.tell(() -> {
+                minecraft.schedule(() -> {
                     if (minecraft.screen == screen && screen.getFocused() == this && this.visible) {
                         inputDuration();
                     }
                 });
                 return true;
             }
-            return super.mouseClicked(mouseX, mouseY, button);
+            return super.mouseClicked(event, doubleClick);
         }
 
         @Override
-        public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-            if ((keyCode == InputConstants.KEY_LEFT || keyCode == InputConstants.KEY_RIGHT)
-                    && ((AbstractSliderButtonAccessor) (Object) this).shatter$canChangeValue()) {
-                int step = keyCode == InputConstants.KEY_LEFT ? -DURATION_STEP_MILLIS : DURATION_STEP_MILLIS;
+        public boolean keyPressed(KeyEvent event) {
+            if (this.canChangeValue && (event.isLeft() || event.isRight())) {
+                int step = event.isLeft() ? -DURATION_STEP_MILLIS : DURATION_STEP_MILLIS;
                 durationMillis = Math.clamp(durationMillis + step, MIN_DURATION_MILLIS, MAX_DURATION_MILLIS);
                 this.updateMessage();
                 replay();
                 return true;
             }
-            return super.keyPressed(keyCode, scanCode, modifiers);
+            return super.keyPressed(event);
         }
     }
 }

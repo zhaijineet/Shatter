@@ -61,7 +61,7 @@ final class ScaleLabels {
             case "net.minecraft.client.gui.screens.inventory.InventoryScreen" -> "inventory";
             case "net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen" -> "creative";
             case "net.minecraft.client.gui.screens.inventory.ContainerScreen" -> "chests";
-            case "net.minecraft.client.gui.screens.inventory.EffectRenderingInventoryScreen" -> "inventories";
+            case "net.minecraft.client.gui.screens.inventory.AbstractRecipeBookScreen" -> "inventories";
             case "net.minecraft.client.gui.screens.Screen" -> "screens";
             case "net.minecraft.client.gui.screens.options.OptionsScreen" -> "options";
             case "net.minecraft.client.gui.screens.ChatScreen" -> "chat";

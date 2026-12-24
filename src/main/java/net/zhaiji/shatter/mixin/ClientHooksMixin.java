@@ -8,7 +8,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.platform.Window;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.neoforged.neoforge.client.ClientHooks;
 import net.zhaiji.shatter.client.scale.GuiMetrics;
@@ -20,12 +20,12 @@ import org.spongepowered.asm.mixin.injection.At;
 public abstract class ClientHooksMixin {
     @WrapOperation(
             method = "lambda$resizeGuiLayers$0",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/Screen;resize(Lnet/minecraft/client/Minecraft;II)V"),
-            require = 0
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/Screen;resize(II)V")
     )
-    private static void shatter$resizeLayer(Screen screen, Minecraft minecraft, int width, int height, Operation<Void> original) {
+    private static void shatter$resizeLayer(Screen screen, int width, int height, Operation<Void> original) {
+        Minecraft minecraft = Minecraft.getInstance();
         GuiMetrics metrics = ScaleRuntime.screen(minecraft, screen);
-        ScaleRuntime.resizeLayer(minecraft, screen, metrics, () -> original.call(screen, minecraft, metrics.width(), metrics.height()));
+        ScaleRuntime.resizeLayer(minecraft, screen, metrics, () -> original.call(screen, metrics.width(), metrics.height()));
     }
 
     @WrapMethod(method = "popGuiLayer(Lnet/minecraft/client/Minecraft;)V")
@@ -49,8 +49,8 @@ public abstract class ClientHooksMixin {
         return ScaleRuntime.inputSize(original, false);
     }
 
-    @WrapMethod(method = "drawScreenInternal(Lnet/minecraft/client/gui/screens/Screen;Lnet/minecraft/client/gui/GuiGraphics;IIF)V")
-    private static void shatter$drawScreenInternal(Screen screen, GuiGraphics graphics, int mouseX, int mouseY, float partialTick, Operation<Void> original) {
+    @WrapMethod(method = "drawScreenInternal(Lnet/minecraft/client/gui/screens/Screen;Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V")
+    private static void shatter$drawScreenInternal(Screen screen, GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, Operation<Void> original) {
         Minecraft minecraft = Minecraft.getInstance();
         Window window = minecraft.getWindow();
         GuiMetrics metrics = ScaleRuntime.screen(minecraft, screen);
@@ -58,6 +58,10 @@ public abstract class ClientHooksMixin {
         int cursorX = scaled ? GuiMetrics.cursor(mouseX, minecraft.mouseHandler.xpos(), metrics.projectionWidth(), window.getScreenWidth()) : mouseX;
         int cursorY = scaled ? GuiMetrics.cursor(mouseY, minecraft.mouseHandler.ypos(), metrics.projectionHeight(), window.getScreenHeight()) : mouseY;
         boolean backgroundLayer = mouseX == Integer.MAX_VALUE && mouseY == Integer.MAX_VALUE && screen != minecraft.screen;
-        ScaleRuntime.draw(graphics, metrics, backgroundLayer, () -> original.call(screen, graphics, cursorX, cursorY, partialTick));
+        // 后台使用同一渲染队列，但不共享提取器缓存的鼠标、光标、输入法和延迟提示。
+        GuiGraphicsExtractor layer = backgroundLayer
+                ? new GuiGraphicsExtractor(minecraft, ((GuiGraphicsMixin) graphics).shatter$getGuiRenderState(), cursorX, cursorY)
+                : graphics;
+        ScaleRuntime.draw(layer, metrics, backgroundLayer, () -> original.call(screen, layer, cursorX, cursorY, partialTick));
     }
 }

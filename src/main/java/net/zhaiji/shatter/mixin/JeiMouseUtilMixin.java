@@ -45,8 +45,9 @@ public abstract class JeiMouseUtilMixin {
         if (metrics.scale() == ScaleRuntime.nativeScale(window)) {
             return original;
         }
-        int current = horizontal ? window.getGuiScaledWidth() : window.getGuiScaledHeight();
+        int size = horizontal ? window.getScreenWidth() : window.getScreenHeight();
+        double position = horizontal ? minecraft.mouseHandler.xpos() : minecraft.mouseHandler.ypos();
         double target = horizontal ? metrics.projectionWidth() : metrics.projectionHeight();
-        return current == target || current <= 0 ? original : original * target / current;
+        return size <= 0 ? original : position * target / size;
     }
 }

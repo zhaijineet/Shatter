@@ -20,20 +20,15 @@ public abstract class MinecraftMixin {
         ScaleRuntime.restoreParent(minecraft, previous);
     }
 
-    @WrapOperation(
-            method = "resizeDisplay()V",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/Screen;resize(Lnet/minecraft/client/Minecraft;II)V")
-    )
-    public void shatter$resizeDisplay(Screen screen, Minecraft minecraft, int width, int height, Operation<Void> original) {
+    @WrapOperation(method = "resizeGui()V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/Screen;resize(II)V"))
+    private void shatter$resizeGui(Screen screen, int width, int height, Operation<Void> original) {
+        Minecraft minecraft = (Minecraft) (Object) this;
         GuiMetrics metrics = ScaleRuntime.screen(minecraft, screen);
-        ScaleRuntime.layout(minecraft, metrics, () -> original.call(screen, minecraft, metrics.width(), metrics.height()));
+        ScaleRuntime.layout(minecraft, metrics, () -> original.call(screen, metrics.width(), metrics.height()));
     }
 
-    @WrapOperation(
-            method = "tick()V",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/Screen;wrapScreenError(Ljava/lang/Runnable;Ljava/lang/String;Ljava/lang/String;)V")
-    )
-    public void shatter$tick(Runnable tick, String message, String screenName, Operation<Void> original) {
-        ScaleRuntime.input(Minecraft.getInstance(), () -> original.call(tick, message, screenName));
+    @WrapOperation(method = "tick()V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/Screen;tick()V"))
+    private void shatter$tick(Screen screen, Operation<Void> original) {
+        ScaleRuntime.input((Minecraft) (Object) this, () -> original.call(screen));
     }
 }

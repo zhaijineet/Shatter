@@ -1,12 +1,15 @@
 package net.zhaiji.shatter.client.screen;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import net.minecraft.Util;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
 import net.zhaiji.shatter.client.hud.HudBox;
 import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudGroups;
@@ -664,7 +667,7 @@ final class HudEditor {
     }
 
     void notify(Component notification) {
-        message = notification;
+        message = notification.copy().withColor(0xFFFF80);
         messageUntil = Util.getMillis() + 2200;
     }
 
@@ -743,7 +746,7 @@ final class HudEditor {
         history.separate();
     }
 
-    void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+    void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         if (registeredLayers != HudLayers.ids()) {
             registeredLayers = HudLayers.ids();
             if (selection.stream().anyMatch(id -> !editable(id)) || editingGroup()) {
@@ -765,33 +768,33 @@ final class HudEditor {
         }
     }
 
-    boolean mouseClicked(double mouseX, double mouseY, int button) {
-        InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button);
-        if (button != InputConstants.MOUSE_BUTTON_LEFT) {
+    boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(event.button());
+        if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             modifiers.press(key);
             canvas.updateSnap();
         }
-        if (previewKey != null || canvas.busy() || panel.mouseClicked(mouseX, mouseY, button)) {
+        if (previewKey != null || canvas.busy() || panel.mouseClicked(event, doubleClick)) {
             return true;
         }
-        if (button == InputConstants.MOUSE_BUTTON_LEFT) {
-            canvas.start(mouseX, mouseY, modifiers.multiSelect());
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+            canvas.start(event.x(), event.y(), modifiers.multiSelect());
         } else if (!panel.editing()) {
-            shortcut(key, 0);
+            shortcut(key, event.modifiers());
         }
         return true;
     }
 
-    boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        if (previewKey == null && button == 0 && canvas.busy()) {
-            canvas.drag(mouseX, mouseY);
+    boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (previewKey == null && event.button() == InputConstants.MOUSE_BUTTON_LEFT && canvas.busy()) {
+            canvas.drag(event.x(), event.y());
             return true;
         }
-        return previewKey != null || panel.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+        return previewKey != null || panel.mouseDragged(event, dragX, dragY);
     }
 
-    boolean mouseReleased(double mouseX, double mouseY, int button) {
-        InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button);
+    boolean mouseReleased(MouseButtonEvent event) {
+        InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(event.button());
         modifiers.release(key);
         canvas.updateSnap();
         if (key.equals(hideKey)) {
@@ -801,12 +804,12 @@ final class HudEditor {
         if (releasePreview(key)) {
             return true;
         }
-        if (button == 0 && canvas.busy()) {
-            canvas.finish(mouseX, mouseY);
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && canvas.busy()) {
+            canvas.finish(event.x(), event.y());
             normalizeRelativeBase();
             return true;
         }
-        return panel.mouseReleased(mouseX, mouseY, button);
+        return panel.mouseReleased(event);
     }
 
     boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
@@ -817,27 +820,27 @@ final class HudEditor {
         return true;
     }
 
-    boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        InputConstants.Key key = InputConstants.getKey(keyCode, scanCode);
-        this.modifiers.press(key);
+    boolean keyPressed(KeyEvent event) {
+        InputConstants.Key key = InputConstants.getKey(event);
+        modifiers.press(key);
         canvas.updateSnap();
         if (canvas.busy() || previewKey != null) {
-            if (keyCode == InputConstants.KEY_ESCAPE) {
+            if (event.isEscape()) {
                 cancelInteraction();
             }
             return true;
         }
-        if (panel.keyPressed(keyCode, scanCode, modifiers)) {
+        if (panel.keyPressed(event)) {
             return true;
         }
-        if (keyCode == InputConstants.KEY_ESCAPE) {
+        if (event.isEscape()) {
             back();
             return true;
         }
-        if (KeyMappings.matches(KeyMappings.OPEN_SCALE_SCREEN, key, modifiers)) {
+        if (KeyMappings.matches(KeyMappings.OPEN_SCALE_SCREEN, key, event.modifiers())) {
             return false;
         }
-        return shortcut(key, modifiers) || panel.modal();
+        return shortcut(key, event.modifiers()) || panel.modal();
     }
 
     private boolean shortcut(InputConstants.Key key, int modifiers) {
@@ -901,18 +904,18 @@ final class HudEditor {
         return true;
     }
 
-    boolean keyReleased(int keyCode, int scanCode, int modifiers) {
-        InputConstants.Key key = InputConstants.getKey(keyCode, scanCode);
-        this.modifiers.release(key);
+    boolean keyReleased(KeyEvent event) {
+        InputConstants.Key key = InputConstants.getKey(event);
+        modifiers.release(key);
         canvas.updateSnap();
         if (key.equals(hideKey)) {
             hideKey = null;
             return true;
         }
-        return releasePreview(key) || panel.keyReleased(keyCode, scanCode, modifiers) || panel.editing() || panel.modal();
+        return releasePreview(key) || panel.keyReleased(event) || panel.editing() || panel.modal();
     }
 
-    boolean charTyped(char character, int modifiers) {
-        return previewKey != null || panel.charTyped(character, modifiers);
+    boolean charTyped(CharacterEvent event) {
+        return previewKey != null || panel.charTyped(event);
     }
 }

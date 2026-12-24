@@ -2,18 +2,22 @@ package net.zhaiji.shatter.client.screen;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.ActiveTextCollector;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
-import net.minecraft.client.gui.navigation.CommonInputs;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.zhaiji.shatter.client.event.ClientEventHandler;
 import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudLayout;
@@ -28,8 +32,8 @@ import net.zhaiji.shatter.client.scale.ScalePreview;
 import net.zhaiji.shatter.client.scale.ScaleRules;
 import net.zhaiji.shatter.client.scale.ScaleRuntime;
 import net.zhaiji.shatter.config.ShatterClientConfig;
+import org.jetbrains.annotations.Nullable;
 
-import javax.annotation.Nullable;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,7 +44,7 @@ import static net.zhaiji.shatter.client.screen.ScaleLabels.text;
 
 public final class ScaleAdjustmentScreen extends Screen {
     private static final int NO_KEY = InputConstants.UNKNOWN.getValue();
-    private static final ResourceLocation HOTBAR = ResourceLocation.withDefaultNamespace("hud/hotbar");
+    private static final Identifier HOTBAR = Identifier.withDefaultNamespace("hud/hotbar");
     @Nullable
     private final Screen parent;
     private ScaleDraft draft;
@@ -214,10 +218,11 @@ public final class ScaleAdjustmentScreen extends Screen {
         this.mode = null;
         int actions = top + 50;
         if (!hud && !ScaleLabels.global(this.target)) {
-            this.mode = this.addRenderableWidget(CycleButton.<Mode>builder(value -> ScaleLabels.mode(this.draft, this.target, value))
+            this.mode = this.addRenderableWidget(CycleButton.<Mode>builder(
+                            value -> ScaleLabels.mode(this.draft, this.target, value), this.draft.mode(this.target))
                     .withValues(() -> this.draft.canFollowGlobal(this.target), List.of(Mode.FOLLOW, Mode.INDEPENDENT),
                             List.of(Mode.FOLLOW, Mode.GLOBAL, Mode.INDEPENDENT))
-                    .displayOnlyValue().withInitialValue(this.draft.mode(this.target))
+                    .displayOnlyValue()
                     .create(left, actions, width, 20, text("mode"), (button, value) -> {
                         this.draft.setMode(this.target, value);
                         this.updateSelection();
@@ -297,10 +302,12 @@ public final class ScaleAdjustmentScreen extends Screen {
     public void setFocused(@Nullable GuiEventListener listener) {
         if (this.getFocused() != listener) {
             if (this.input != null && this.getFocused() == this.input) {
-                this.removeWidget(this.input);
+                EditBox previous = this.input;
                 this.input = null;
+                this.removeWidget(previous);
                 this.slider.visible = true;
             } else if (this.isDragging() && this.getFocused() == this.slider) {
+                this.slider.cancelDrag();
                 this.draft.endDrag(false);
                 this.updateSelection();
             } else if (this.getFocused() instanceof ScaleTargetList targets) {
@@ -552,6 +559,7 @@ public final class ScaleAdjustmentScreen extends Screen {
         } else if (this.input != null) {
             this.finishInput(false);
         } else if (this.isDragging() && this.getFocused() == this.slider) {
+            this.slider.cancelDrag();
             this.draft.endDrag(false);
             this.updateSelection();
         }
@@ -588,7 +596,7 @@ public final class ScaleAdjustmentScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         if (this.editingLayout) {
             this.editor.render(graphics, mouseX, mouseY, partialTick);
             return;
@@ -597,38 +605,50 @@ public final class ScaleAdjustmentScreen extends Screen {
             this.renderHudExample(graphics);
             return;
         }
-        super.render(graphics, mouseX, mouseY, partialTick);
-        AbstractWidget.renderScrollingString(graphics, this.font, this.heading, 8, 0, this.width - 8, this.choosingTarget ? 24 : 32, 0xFFFFFF);
+        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        ActiveTextCollector output = graphics.textRenderer(GuiGraphicsExtractor.HoveredTextEffects.NONE);
+        output.acceptScrollingWithDefaultCenter(this.heading, 8, this.width - 8, 0, this.choosingTarget ? 24 : 32);
         if (this.profileStatus != null && this.profileButton == null) {
             int top = this.slider.getY() - 50;
-            AbstractWidget.renderScrollingString(graphics, this.font, this.profileStatus, this.slider.getX(), top,
-                    this.slider.getRight(), top + 20, 0xFFFFFF);
+            output.acceptScrollingWithDefaultCenter(this.profileStatus, this.slider.getX(), this.slider.getRight(), top, top + 20);
         }
         if (!this.choosingTarget && this.warning != null) {
             int top = this.hold.getBottom() + (this.parent == null ? 27 : 4);
-            AbstractWidget.renderScrollingString(graphics, this.font, this.warning, 8, top, this.width - 8, top + 17, 0xFFFFA0);
+            output.acceptScrollingWithDefaultCenter(this.warning.copy().withColor(0xFFFFA0), 8, this.width - 8, top, top + 17);
         }
     }
 
     @Override
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.flush();
-        this.renderBlurredBackground(partialTick);
-        this.renderMenuBackground(graphics);
-        if (!this.choosingTarget && !this.editingLayout) {
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        if (this.editingLayout || this.isPreviewing()) {
+            return;
+        }
+        this.extractPanelBackground(graphics);
+        if (!this.choosingTarget) {
             boolean inWorld = this.minecraft.level != null;
-            renderMenuBackgroundTexture(graphics, inWorld ? INWORLD_HEADER_SEPARATOR : HEADER_SEPARATOR, 0, 30, 0, 0, this.width, 2);
-            renderMenuBackgroundTexture(graphics, inWorld ? INWORLD_FOOTER_SEPARATOR : FOOTER_SEPARATOR, 0, this.height - 32, 0, 0, this.width, 2);
+            extractMenuBackgroundTexture(graphics, inWorld ? INWORLD_HEADER_SEPARATOR : HEADER_SEPARATOR, 0, 30, 0, 0, this.width, 2);
+            extractMenuBackgroundTexture(graphics, inWorld ? INWORLD_FOOTER_SEPARATOR : FOOTER_SEPARATOR, 0, this.height - 32, 0, 0, this.width, 2);
         }
     }
 
-    private void renderHudExample(GuiGraphics graphics) {
+    void extractPanelBackground(GuiGraphicsExtractor graphics) {
+        // 每帧只能模糊一次，叠加在其他界面上时由底层界面负责模糊。
+        if (this.parent == null) {
+            this.extractBlurredBackground(graphics);
+        } else {
+            this.extractTransparentBackground(graphics);
+        }
+        this.extractMenuBackground(graphics);
+    }
+
+    private void renderHudExample(GuiGraphicsExtractor graphics) {
         if (this.parent != null || !this.minecraft.options.hideGui) {
             return;
         }
         GuiMetrics metrics = this.preview.metrics(this.minecraft, true);
-        ScaleRuntime.draw(graphics, metrics, () -> graphics.blitSprite(HOTBAR, metrics.width() / 2 - 91, metrics.height() / 2 - 10, 182, 22));
-        graphics.drawCenteredString(this.font, text("example"), this.width / 2, 10, 0xFFFFFF);
+        ScaleRuntime.draw(graphics, metrics, () -> graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR,
+                metrics.width() / 2 - 91, metrics.height() / 2 - 10, 182, 22));
+        graphics.centeredText(this.font, text("example"), this.width / 2, 10, 0xFFFFFFFF);
     }
 
     private boolean shortcut(InputConstants.Key key, int modifiers) {
@@ -646,12 +666,15 @@ public final class ScaleAdjustmentScreen extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (this.editingLayout) {
-            boolean handled = this.editor.mouseClicked(mouseX, mouseY, button);
+            boolean handled = this.editor.mouseClicked(event, doubleClick);
             this.previewDirty = true;
             return handled;
         }
+        int button = event.button();
+        double mouseX = event.x();
+        double mouseY = event.y();
         InputConstants.Key key = InputConstants.Type.MOUSE.getOrCreate(button);
         this.modifiers.press(key);
         if (this.isPreviewing() || this.actionKey != NO_KEY || this.isDragging()) {
@@ -662,7 +685,7 @@ public final class ScaleAdjustmentScreen extends Screen {
                 return true;
             }
             if (this.input.isMouseOver(mouseX, mouseY)) {
-                return super.mouseClicked(mouseX, mouseY, button);
+                return super.mouseClicked(event, doubleClick);
             }
             this.finishInput(true);
         }
@@ -683,31 +706,32 @@ public final class ScaleAdjustmentScreen extends Screen {
                 this.draft.beginDrag(this.target);
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button) || this.shortcut(key, 0);
+        return super.mouseClicked(event, doubleClick) || this.shortcut(key, event.modifiers());
     }
 
     @Override
-    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        return this.editingLayout ? this.editor.mouseDragged(mouseX, mouseY, button, dragX, dragY)
-                : this.isPreviewing() || super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        return this.editingLayout ? this.editor.mouseDragged(event, dragX, dragY)
+                : this.isPreviewing() || super.mouseDragged(event, dragX, dragY);
     }
 
     @Override
-    public boolean charTyped(char character, int modifiers) {
-        return this.editingLayout ? this.editor.charTyped(character, modifiers) : this.isPreviewing() || super.charTyped(character, modifiers);
+    public boolean charTyped(CharacterEvent event) {
+        return this.editingLayout ? this.editor.charTyped(event) : this.isPreviewing() || super.charTyped(event);
     }
 
     @Override
-    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+    public boolean mouseReleased(MouseButtonEvent event) {
         if (this.editingLayout) {
-            return this.editor.mouseReleased(mouseX, mouseY, button);
+            return this.editor.mouseReleased(event);
         }
+        int button = event.button();
         if (this.releasePreview(InputConstants.Type.MOUSE.getOrCreate(button))) {
             return true;
         }
         if (button == InputConstants.MOUSE_BUTTON_RIGHT && this.previousPressed) {
             this.previousPressed = false;
-            if (this.getFocused() == this.profileButton && this.profileButton.isMouseOver(mouseX, mouseY)) {
+            if (this.getFocused() == this.profileButton && this.profileButton.isMouseOver(event.x(), event.y())) {
                 this.cycleProfile(-1);
             }
             return true;
@@ -716,7 +740,7 @@ public final class ScaleAdjustmentScreen extends Screen {
             return false;
         }
         this.draft.endDrag(true);
-        return super.mouseReleased(mouseX, mouseY, button);
+        return super.mouseReleased(event);
     }
 
     private boolean releasePreview(InputConstants.Key key) {
@@ -748,66 +772,66 @@ public final class ScaleAdjustmentScreen extends Screen {
     }
 
     @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+    public boolean keyPressed(KeyEvent event) {
         if (this.editingLayout) {
-            boolean handled = this.editor.keyPressed(keyCode, scanCode, modifiers);
+            boolean handled = this.editor.keyPressed(event);
             this.previewDirty = true;
             return handled;
         }
         if (this.input != null) {
-            if (keyCode == InputConstants.KEY_ESCAPE || keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
-                this.finishInput(keyCode != InputConstants.KEY_ESCAPE);
-            } else if (keyCode == InputConstants.KEY_TAB) {
+            if (event.isEscape() || event.isConfirmation()) {
+                this.finishInput(!event.isEscape());
+            } else if (event.key() == InputConstants.KEY_TAB) {
                 this.finishInput(true);
-                super.keyPressed(keyCode, scanCode, modifiers);
+                super.keyPressed(event);
             } else {
-                this.input.keyPressed(keyCode, scanCode, modifiers);
+                this.input.keyPressed(event);
             }
             return true;
         }
-        InputConstants.Key key = InputConstants.getKey(keyCode, scanCode);
+        InputConstants.Key key = InputConstants.getKey(event);
         this.modifiers.press(key);
         if (this.isPreviewing() || this.isDragging() || this.actionKey != NO_KEY) {
-            if (keyCode == InputConstants.KEY_ESCAPE && this.actionKey == NO_KEY) {
+            if (event.isEscape() && this.actionKey == NO_KEY) {
                 this.cancelInteraction();
             }
             return true;
         }
-        if (CommonInputs.selected(keyCode) && this.getFocused() != null) {
+        if (event.isSelection() && this.getFocused() != null) {
             if (!this.choosingTarget && this.getFocused() == this.hold) {
                 this.setPreviewKey(key);
             } else {
-                this.actionKey = keyCode;
+                this.actionKey = event.key();
             }
             return true;
         }
-        if (KeyMappings.matches(KeyMappings.OPEN_SCALE_SCREEN, key, modifiers)) {
+        if (KeyMappings.matches(KeyMappings.OPEN_SCALE_SCREEN, key, event.modifiers())) {
             return false;
         }
-        if (keyCode == InputConstants.KEY_ESCAPE) {
-            this.actionKey = keyCode;
+        if (event.isEscape()) {
+            this.actionKey = event.key();
             return true;
         }
-        return this.shortcut(key, modifiers) || super.keyPressed(keyCode, scanCode, modifiers);
+        return this.shortcut(key, event.modifiers()) || super.keyPressed(event);
     }
 
     @Override
-    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+    public boolean keyReleased(KeyEvent event) {
         if (this.editingLayout) {
-            return this.editor.keyReleased(keyCode, scanCode, modifiers);
+            return this.editor.keyReleased(event);
         }
-        if (this.releasePreview(InputConstants.getKey(keyCode, scanCode)) || this.input != null) {
+        if (this.releasePreview(InputConstants.getKey(event)) || this.input != null) {
             return true;
         }
-        if (keyCode != this.actionKey || keyCode == NO_KEY) {
-            return super.keyReleased(keyCode, scanCode, modifiers);
+        if (event.key() != this.actionKey || event.key() == NO_KEY) {
+            return super.keyReleased(event);
         }
         this.actionKey = NO_KEY;
-        if (keyCode == InputConstants.KEY_ESCAPE) {
+        if (event.isEscape()) {
             this.onClose();
             return true;
         }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        return super.keyPressed(event);
     }
 
     private void apply() {
@@ -880,20 +904,20 @@ public final class ScaleAdjustmentScreen extends Screen {
         }
     }
 
-    private static final class ReleaseButton extends Button {
+    private static final class ReleaseButton extends Button.Plain {
         private ReleaseButton(Builder builder) {
             super(builder);
         }
 
         @Override
-        public void onClick(double mouseX, double mouseY, int button) {
+        public void onClick(MouseButtonEvent event, boolean doubleClick) {
             // 只有这次按下未被切焦或弹层中断时，页面才会转发松键。
         }
 
         @Override
-        public void onRelease(double mouseX, double mouseY) {
-            if (this.isMouseOver(mouseX, mouseY)) {
-                this.onPress();
+        public void onRelease(MouseButtonEvent event) {
+            if (this.isMouseOver(event.x(), event.y())) {
+                this.onPress(event);
             }
         }
     }

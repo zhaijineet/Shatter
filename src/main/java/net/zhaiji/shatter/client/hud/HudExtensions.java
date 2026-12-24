@@ -1,12 +1,10 @@
 package net.zhaiji.shatter.client.hud;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.Util;
 import net.neoforged.fml.ModLoader;
-import net.neoforged.neoforge.client.gui.GuiLayerManager;
 import net.zhaiji.shatter.Shatter;
 import net.zhaiji.shatter.api.client.FollowMode;
 import net.zhaiji.shatter.api.client.HudBounds;
@@ -14,8 +12,9 @@ import net.zhaiji.shatter.api.client.RegisterHudEvent;
 import net.zhaiji.shatter.api.client.RegisterHudEvent.Context;
 import net.zhaiji.shatter.api.client.RegisterHudEvent.PreviewContext;
 import net.zhaiji.shatter.client.hud.HudRule.Link;
+import net.zhaiji.shatter.mixin.GuiGraphicsMixin;
+import org.jetbrains.annotations.Nullable;
 
-import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -27,7 +26,7 @@ import java.util.function.Function;
 final class HudExtensions {
     private final RegisterHudEvent.Registrations registrations;
     private final Set<String> internal = new HashSet<>();
-    private final Map<String, ResourceLocation> containers = new HashMap<>();
+    private final Map<String, Identifier> containers = new HashMap<>();
     private final Map<String, Function<Context, HudBounds>> bounds = new HashMap<>();
     private final Map<String, Function<Context, HudBounds>> fallbacks = new HashMap<>();
     private final Map<String, Consumer<PreviewContext>> previews = new HashMap<>();
@@ -44,10 +43,10 @@ final class HudExtensions {
         registrations.previews().forEach((layer, renderer) -> previews.put(layer.toString(), renderer));
     }
 
-    void collectElements(Map<ResourceLocation, String> names) {
+    void collectElements(Map<Identifier, String> names) {
         containers.clear();
-        Set<ResourceLocation> layers = Set.copyOf(names.keySet());
-        for (ResourceLocation container : registrations.containers()) {
+        Set<Identifier> layers = Set.copyOf(names.keySet());
+        for (Identifier container : registrations.containers()) {
             if (!layers.contains(container) || registrations.internal().contains(container)) {
                 Shatter.LOGGER.warn("Ignoring unavailable or internal HUD container: {}", container);
             } else {
@@ -67,15 +66,15 @@ final class HudExtensions {
     }
 
     @Nullable
-    ResourceLocation container(String id) {
+    Identifier container(String id) {
         return containers.get(id);
     }
 
-    boolean isContainer(ResourceLocation name) {
+    boolean isContainer(Identifier name) {
         return registrations.containers().contains(name);
     }
 
-    void install(Map<ResourceLocation, String> names) {
+    void install(Map<Identifier, String> names) {
         Map<String, HudRule> defaults = new HashMap<>();
         registrations.bindings().forEach((layer, binding) -> {
             String id = names.get(layer);
@@ -152,7 +151,7 @@ final class HudExtensions {
     }
 
     @Nullable
-    HudBox preview(String id, GuiGraphics graphics, HudTransform transform, @Nullable HudBox box) {
+    HudBox preview(String id, GuiGraphicsExtractor graphics, HudTransform transform, @Nullable HudBox box) {
         var renderer = previews.get(id);
         Minecraft minecraft = Minecraft.getInstance();
         if (renderer == null || minecraft.player == null || paused(renderer)) {
@@ -160,16 +159,15 @@ final class HudExtensions {
         }
         HudBounds source = box == null ? null : HudBounds.of(box.left(), box.top(), box.width(), box.height());
         // 隔离第三方姿态栈，防止异常退出后污染正常HUD及编辑器。
-        GuiGraphics sample = new GuiGraphics(minecraft, graphics.bufferSource());
-        sample.pose().last().pose().set(graphics.pose().last().pose());
-        sample.pose().translate(0, 0, GuiLayerManager.Z_SEPARATION * (minecraft.gui.getLayerCount() - 1) + 1);
+        GuiGraphicsMixin access = (GuiGraphicsMixin) graphics;
+        GuiGraphicsExtractor sample = new GuiGraphicsExtractor(minecraft, access.shatter$getGuiRenderState(), access.shatter$getMouseX(), access.shatter$getMouseY());
+        sample.pose().set(graphics.pose());
+        sample.nextStratum();
         PreviewContext context = new PreviewContext(graphics.guiWidth(), graphics.guiHeight(), minecraft.player, sample, source);
         try {
             return HudMeasurement.draw(sample, transform, () -> renderer.accept(context));
         } catch (RuntimeException | LinkageError failure) {
             retryAfter.put(renderer, Util.getMillis() + 5000);
-            RenderSystem.disableScissor();
-            RenderSystem.setShaderColor(1, 1, 1, 1);
             if (warned.add("preview:" + id)) {
                 Shatter.LOGGER.warn("HUD preview failed for {}", id, failure);
             }

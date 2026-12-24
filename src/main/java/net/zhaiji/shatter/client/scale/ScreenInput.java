@@ -12,14 +12,13 @@ import net.minecraft.client.gui.screens.ShareToLanScreen;
 import net.minecraft.client.gui.screens.inventory.CommandBlockEditScreen;
 import net.minecraft.client.gui.screens.inventory.MinecartCommandBlockEditScreen;
 import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
-import net.minecraft.client.gui.screens.recipebook.RecipeUpdateListener;
 import net.zhaiji.shatter.mixin.AbstractCommandBlockEditScreenAccessor;
 import net.zhaiji.shatter.mixin.ChatScreenAccessor;
 import net.zhaiji.shatter.mixin.CommandSuggestionsAccessor;
 import net.zhaiji.shatter.mixin.EditBoxAccessor;
 import net.zhaiji.shatter.mixin.RecipeBookComponentAccessor;
 
-import javax.annotation.Nullable;
+import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -49,9 +48,8 @@ public final class ScreenInput {
 
     @Nullable
     private static EditBox recipeSearch(Screen screen) {
-        if (screen instanceof RecipeUpdateListener listener) {
-            RecipeBookComponent book = listener.getRecipeBookComponent();
-            if (book != null && book.isVisible()) {
+        for (GuiEventListener child : screen.children()) {
+            if (child instanceof RecipeBookComponent<?> book && book.isVisible()) {
                 return ((RecipeBookComponentAccessor) book).shatter$getSearchBox();
             }
         }

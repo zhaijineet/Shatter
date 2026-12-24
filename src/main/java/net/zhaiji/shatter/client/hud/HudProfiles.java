@@ -7,8 +7,8 @@ import net.zhaiji.shatter.client.hud.HudConditions.Type;
 import net.zhaiji.shatter.client.hud.HudProfileFiles.Entry;
 import net.zhaiji.shatter.client.hud.HudProfileFiles.Index;
 import net.zhaiji.shatter.client.hud.HudProfileFiles.Shared;
+import org.jetbrains.annotations.Nullable;
 
-import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -233,7 +233,7 @@ public final class HudProfiles {
             case SPECTATOR -> Type.SPECTATOR;
         };
         return HudConditions.match(rules(), mode, minecraft.player.isPassenger(), minecraft.player.isInWater(),
-                minecraft.level.dimension().location().toString());
+                minecraft.level.dimension().identifier().toString());
     }
 
     public static boolean tick(Minecraft minecraft, boolean editing) {

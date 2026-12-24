@@ -5,8 +5,8 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.DeltaTracker;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.LayeredDraw;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.neoforged.neoforge.client.gui.GuiLayer;
 import net.neoforged.neoforge.client.gui.GuiLayerManager;
 import net.zhaiji.shatter.client.hud.HudCapture;
 import net.zhaiji.shatter.client.hud.HudLayers;
@@ -32,7 +32,7 @@ public abstract class GuiLayerManagerMixin {
     }
 
     @WrapMethod(method = "render")
-    private void shatter$frame(GuiGraphics graphics, DeltaTracker deltaTracker, Operation<Void> original) {
+    private void shatter$frame(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, Operation<Void> original) {
         if (!shatter$mainHud) {
             original.call(graphics, deltaTracker);
             return;
@@ -41,7 +41,7 @@ public abstract class GuiLayerManagerMixin {
     }
 
     @Inject(method = "renderInner", at = @At("RETURN"))
-    private void shatter$captureHint(GuiGraphics graphics, DeltaTracker deltaTracker, CallbackInfo callback) {
+    private void shatter$captureHint(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo callback) {
         if (shatter$mainHud && HudCapture.active()) {
             HudCapture.renderHint(graphics);
         }
@@ -49,9 +49,9 @@ public abstract class GuiLayerManagerMixin {
 
     @WrapOperation(
             method = "renderInner",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/LayeredDraw$Layer;render(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/client/DeltaTracker;)V")
+            at = @At(value = "INVOKE", target = "Lnet/neoforged/neoforge/client/gui/GuiLayer;render(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V")
     )
-    private void shatter$renderLayer(LayeredDraw.Layer layer, GuiGraphics graphics, DeltaTracker deltaTracker,
+    private void shatter$renderLayer(GuiLayer layer, GuiGraphicsExtractor graphics, DeltaTracker deltaTracker,
                                      Operation<Void> original, @Local GuiLayerManager.NamedLayer namedLayer) {
         if (shatter$mainHud && HudLayers.active(graphics)) {
             HudLayers.render(namedLayer.name(), () -> original.call(layer, graphics, deltaTracker));

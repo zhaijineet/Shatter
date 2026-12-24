@@ -1,8 +1,7 @@
 package net.zhaiji.shatter.client.screen;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSelectionList;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -11,15 +10,16 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
-import net.minecraft.client.gui.navigation.CommonInputs;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.zhaiji.shatter.client.hud.HudProfile;
 import net.zhaiji.shatter.client.hud.HudProfiles;
+import org.jspecify.annotations.Nullable;
 
-import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -117,30 +117,30 @@ public final class HudProfilesScreen extends Screen {
     }
 
     @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+    public boolean keyPressed(KeyEvent event) {
         this.cancelListClick();
         if (this.actionKey != -1) {
             return true;
         }
-        boolean submit = this.inputSubmit != null && this.getFocused() instanceof EditBox
-                && (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER);
-        if (keyCode == InputConstants.KEY_ESCAPE || submit || CommonInputs.selected(keyCode) && !(this.getFocused() instanceof EditBox)) {
-            this.actionKey = keyCode;
+        boolean editing = this.getFocused() instanceof EditBox;
+        boolean submit = editing && this.inputSubmit != null && event.isConfirmation();
+        if (event.isEscape() || submit || !editing && event.isSelection()) {
+            this.actionKey = event.key();
             return true;
         }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        return super.keyPressed(event);
     }
 
     @Override
-    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
-        if (this.actionKey == keyCode && keyCode != -1) {
+    public boolean keyReleased(KeyEvent event) {
+        if (this.actionKey != -1 && this.actionKey == event.key()) {
             this.actionKey = -1;
-            if (this.inputSubmit != null && this.getFocused() instanceof EditBox && keyCode != InputConstants.KEY_ESCAPE) {
-                return this.inputSubmit.keyPressed(keyCode, scanCode, modifiers);
+            if (this.inputSubmit != null && this.getFocused() instanceof EditBox && event.isConfirmation()) {
+                return this.inputSubmit.keyPressed(event);
             }
-            return super.keyPressed(keyCode, scanCode, modifiers);
+            return super.keyPressed(event);
         }
-        return super.keyReleased(keyCode, scanCode, modifiers);
+        return super.keyReleased(event);
     }
 
     @Override
@@ -150,11 +150,6 @@ public final class HudProfilesScreen extends Screen {
             this.actionKey = -1;
             this.setDragging(false);
         }
-    }
-
-    @Override
-    public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        return this.isDragging() && super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override
@@ -185,7 +180,7 @@ public final class HudProfilesScreen extends Screen {
         while (this.pages.size() > 1) {
             this.pages.pop();
         }
-        if (this.minecraft != null && this.minecraft.screen == this) {
+        if (this.minecraft.screen == this) {
             this.refresh();
         }
     }
@@ -228,11 +223,11 @@ public final class HudProfilesScreen extends Screen {
     void header(Component heading, Component hint) {
         this.notice = null;
         this.heading = heading;
-        this.hint = hint;
+        this.hint = Component.empty().withColor(0xCCCCCC).append(hint);
     }
 
     void notice(Component message) {
-        this.notice = message;
+        this.notice = Component.empty().withColor(0xFFFF80).append(message);
         this.triggerImmediateNarration(true);
     }
 
@@ -242,11 +237,12 @@ public final class HudProfilesScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        super.render(graphics, mouseX, mouseY, partialTick);
-        AbstractWidget.renderScrollingString(graphics, this.font, this.heading, 6, this.headerTop + 1, this.width - 6, this.headerTop + 18, 0xFFFFFF);
-        AbstractWidget.renderScrollingString(graphics, this.font, this.notice == null ? this.hint : this.notice,
-                6, this.headerTop + 18, this.width - 6, this.headerTop + 32, this.notice == null ? 0xCCCCCC : 0xFFFF80);
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        var renderer = graphics.textRenderer(GuiGraphicsExtractor.HoveredTextEffects.NONE);
+        renderer.acceptScrollingWithDefaultCenter(this.heading, 6, this.width - 6, this.headerTop + 1, this.headerTop + 18);
+        renderer.acceptScrollingWithDefaultCenter(this.notice == null ? this.hint : this.notice,
+                6, this.width - 6, this.headerTop + 18, this.headerTop + 32);
     }
 
     void form(int rows) {
@@ -285,7 +281,7 @@ public final class HudProfilesScreen extends Screen {
     Button button(int row, int column, int columns, Component label, Runnable action) {
         int left = this.left(column, columns);
         int width = this.left(column + 1, columns) - left - 4;
-        return this.addRenderableWidget(new Button(Button.builder(label, button -> {
+        return this.addRenderableWidget(new Button.Plain(Button.builder(label, button -> {
             try {
                 action.run();
             } catch (IllegalArgumentException exception) {
@@ -295,14 +291,14 @@ public final class HudProfilesScreen extends Screen {
             }
         }).bounds(left, this.top(row), width, this.stride - 4)) {
             @Override
-            public void onClick(double mouseX, double mouseY, int button) {
+            public void onClick(MouseButtonEvent event, boolean doubleClick) {
                 // 翻页前先让原版容器完成按下时的焦点分发。
             }
 
             @Override
-            public void onRelease(double mouseX, double mouseY) {
-                if (this.isMouseOver(mouseX, mouseY)) {
-                    this.onPress();
+            public void onRelease(MouseButtonEvent event) {
+                if (this.isMouseOver(event.x(), event.y())) {
+                    this.onPress(event);
                 }
             }
         });
@@ -314,8 +310,8 @@ public final class HudProfilesScreen extends Screen {
     }
 
     EditBox input(int row, Component label, String value, int length, Consumer<String> change) {
-        this.addRenderableOnly((graphics, mouseX, mouseY, partialTick) -> AbstractWidget.renderScrollingString(graphics, this.font,
-                label, this.left(0, 1), this.top(row), this.left(1, 3) - 5, this.top(row) + this.stride - 4, 0xFFFFFF));
+        this.addRenderableOnly((graphics, mouseX, mouseY, partialTick) -> graphics.textRenderer(GuiGraphicsExtractor.HoveredTextEffects.NONE)
+                .acceptScrollingWithDefaultCenter(label, this.left(0, 1), this.left(1, 3) - 5, this.top(row), this.top(row) + this.stride - 4));
         int left = this.left(1, 3);
         EditBox input = this.addRenderableWidget(new EditBox(this.font, left, this.top(row), this.left(1, 1) - left - 4, this.stride - 4, label));
         input.setMaxLength(length);
@@ -348,7 +344,7 @@ public final class HudProfilesScreen extends Screen {
             this.addRenderableOnly((graphics, mouseX, mouseY, partialTick) -> {
                 int top = this.headerTop + 38;
                 for (var line : lines) {
-                    graphics.drawCenteredString(this.font, line, this.width / 2, top, 0xFFFFFF);
+                    graphics.centeredText(this.font, line, this.width / 2, top, 0xFFFFFFFF);
                     top += 11;
                 }
             });
@@ -412,7 +408,7 @@ public final class HudProfilesScreen extends Screen {
             apply.active = writable && (automatic || HudProfiles.wouldChangeSelection(this.selected.id()));
         });
         if (this.profileList != null) {
-            list.setScrollAmount(this.profileList.getScrollAmount());
+            list.setScrollAmount(this.profileList.scrollAmount());
         }
         this.profileList = list;
     }

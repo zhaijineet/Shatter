@@ -1,14 +1,14 @@
 package net.zhaiji.shatter.client.screen;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ObjectSelectionList;
-import net.minecraft.client.gui.navigation.CommonInputs;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
 import net.zhaiji.shatter.client.scale.ScaleDraft;
 
 import java.util.ArrayList;
@@ -51,7 +51,7 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
         for (Target entry : this.children()) {
             if (entry.editing) {
                 this.setSelected(entry);
-                this.ensureVisible(entry);
+                this.scrollToEntry(entry);
                 break;
             }
         }
@@ -64,7 +64,7 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
         Target group = new Target(draft, key, members);
         this.addEntry(group);
         if (group.expanded) {
-            this.children().addAll(members);
+            members.forEach(this::addEntry);
         }
     }
 
@@ -151,27 +151,31 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
                 select.accept(this.key);
                 return;
             }
-            int start = children().indexOf(this) + 1;
+            List<Target> visible = new ArrayList<>(children());
+            int start = visible.indexOf(this) + 1;
             if (this.expanded) {
-                children().subList(start, start + this.members.size()).clear();
+                visible.subList(start, start + this.members.size()).clear();
             } else {
-                children().addAll(start, this.members);
+                visible.addAll(start, this.members);
             }
             this.expanded = !this.expanded;
-            clampScrollAmount();
-            ensureVisible(this);
+            replaceEntries(visible);
+            refreshScrollAmount();
+            setSelected(this);
         }
 
         @Override
-        public void render(GuiGraphics graphics, int index, int top, int left, int width, int height,
-                           int mouseX, int mouseY, boolean hovered, float partialTick) {
+        public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float partialTick) {
+            int left = this.getContentX();
+            int top = this.getContentY();
+            int height = this.getContentHeight();
             if (hovered) {
-                graphics.fill(left, top, left + width - 4, top + height, 0x32FFFFFF);
+                graphics.fill(left, top, this.getContentRight(), top + height, 0x32FFFFFF);
                 if (hoveredTarget != this) {
                     hoveredTarget = this;
                     tooltipTime = Util.getMillis() + 450;
                 } else if (this.members.isEmpty() && minecraft.screen != null && Util.getMillis() >= tooltipTime) {
-                    minecraft.screen.setTooltipForNextRenderPass(this.details);
+                    graphics.setTooltipForNextFrame(Tooltip.splitTooltip(minecraft, this.details), mouseX, mouseY);
                 }
             }
             int contentLeft = left + 4 + this.indent;
@@ -181,13 +185,15 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
                 ListArrow.draw(graphics, contentLeft, lineTop, lineHeight, this.expanded);
                 contentLeft += ListArrow.COLUMN_WIDTH;
             }
+            var renderer = graphics.textRenderer();
+            int contentRight = this.getContentRight() - 4;
             for (Component title : this.titles) {
-                AbstractWidget.renderScrollingString(graphics, minecraft.font, title, contentLeft, contentLeft, lineTop,
-                        left + width - 8, lineTop + lineHeight, this.editing ? 0xFFFFA0 : 0xFFFFFF);
+                renderer.acceptScrolling(this.editing ? title.copy().withColor(0xFFFFA0) : title,
+                        contentLeft, contentLeft, contentRight, lineTop, lineTop + lineHeight);
                 lineTop += lineHeight;
             }
-            AbstractWidget.renderScrollingString(graphics, minecraft.font, this.status, contentLeft, contentLeft, lineTop,
-                    left + width - 8, lineTop + lineHeight, this.active ? 0x80FF80 : 0xBBBBBB);
+            renderer.acceptScrolling(this.status.copy().withColor(this.active ? 0x80FF80 : 0xBBBBBB),
+                    contentLeft, contentLeft, contentRight, lineTop, lineTop + lineHeight);
         }
 
         @Override
@@ -199,14 +205,15 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
         }
 
         @Override
-        public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            this.pressed = button == 0;
+        public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+            this.pressed = event.button() == 0;
             return this.pressed;
         }
 
         @Override
-        public boolean mouseReleased(double mouseX, double mouseY, int button) {
-            boolean activate = this.pressed && button == 0 && ScaleTargetList.this.isMouseOver(mouseX, mouseY) && this.isMouseOver(mouseX, mouseY);
+        public boolean mouseReleased(MouseButtonEvent event) {
+            boolean activate = this.pressed && event.button() == 0 && ScaleTargetList.this.isMouseOver(event.x(), event.y())
+                    && this.isMouseOver(event.x(), event.y());
             this.pressed = false;
             if (activate) {
                 this.activate();
@@ -215,13 +222,13 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
         }
 
         @Override
-        public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-            if (CommonInputs.selected(keyCode)) {
+        public boolean keyPressed(KeyEvent event) {
+            if (event.isSelection()) {
                 this.activate();
                 return true;
             }
-            if (!this.members.isEmpty() && (keyCode == InputConstants.KEY_LEFT || keyCode == InputConstants.KEY_RIGHT)) {
-                if (this.expanded != (keyCode == InputConstants.KEY_RIGHT)) {
+            if (!this.members.isEmpty() && (event.isLeft() || event.isRight())) {
+                if (this.expanded != event.isRight()) {
                     this.activate();
                 }
                 return true;

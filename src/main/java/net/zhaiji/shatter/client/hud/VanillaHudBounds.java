@@ -1,6 +1,8 @@
 package net.zhaiji.shatter.client.hud;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.ChatComponent;
+import net.minecraft.network.chat.Component;
 
 import java.util.Map;
 
@@ -15,14 +17,18 @@ final class VanillaHudBounds {
         int crosshairLeft = (width - 15) / 2;
         int crosshairTop = (height - 15) / 2;
         bounds.put("minecraft:crosshair", new HudBox(crosshairLeft, crosshairTop, crosshairLeft + 15, crosshairTop + 15));
-        var chat = Minecraft.getInstance().gui.getChat();
-        double chatScale = chat.getScale() > 0 ? chat.getScale() : 1;
-        double chatWidth = (Math.ceil(chat.getWidth() / chatScale) + 12) * chatScale;
+        Minecraft minecraft = Minecraft.getInstance();
+        var chat = minecraft.gui.getChat();
+        float chatScale = chat.getScale() > 0 ? (float) chat.getScale() : 1;
+        double chatWidth = (Math.ceil(ChatComponent.getWidth(minecraft.options.chatWidth().get()) / chatScale) + 12) * chatScale;
         double chatBottom = Math.floor((height - 40) / chatScale) * chatScale;
-        bounds.put("minecraft:chat", new HudBox(0, chatBottom - chat.getHeight() * chatScale, chatWidth, chatBottom));
+        int lineHeight = (int) (9 * (1 + minecraft.options.chatLineSpacing().get()));
+        bounds.put("minecraft:chat", new HudBox(0, chatBottom - chat.getLinesPerPage() * lineHeight * chatScale, chatWidth, chatBottom));
         bounds.put("minecraft:hotbar", hotbar(center, height));
-        bounds.put("minecraft:jump_meter", meter);
-        bounds.put("minecraft:experience_bar", meter);
+        bounds.put(BuiltinHud.EXPERIENCE_BAR.toString(), meter);
+        bounds.put(BuiltinHud.JUMP_METER.toString(), meter);
+        bounds.put(BuiltinHud.LOCATOR_BAR.toString(), meter);
+        bounds.put("minecraft:contextual_info_bar", new HudBox(center - 91, height - 31, center + 91, height - 22));
         bounds.put("minecraft:player_health", new HudBox(center - 91, height - 39, center - 10, height - 30));
         bounds.put("minecraft:armor_level", new HudBox(center - 91, height - 49, center - 10, height - 40));
         bounds.put("minecraft:food_level", food);
@@ -39,7 +45,8 @@ final class VanillaHudBounds {
         bounds.put("minecraft:title", new HudBox(center - 60, middle - 40, center + 60, middle + 28));
         bounds.put("minecraft:tab_list", new HudBox(center - 65, 10, center + 65, 32));
         bounds.put("minecraft:subtitle_overlay", new HudBox(width - 92, height - 40, width - 2, height - 30));
-        bounds.put("minecraft:saving_indicator", new HudBox(width - 62, height - 35, width - 2, height - 26));
+        int savingWidth = minecraft.font.width(Component.translatable("menu.savingLevel"));
+        bounds.put(BuiltinHud.SAVING_INDICATOR.toString(), new HudBox(width - savingWidth - 5, height - 14, width - 5, height - 5));
     }
 
     private static HudBox hotbar(int center, int height) {
@@ -68,7 +75,14 @@ final class VanillaHudBounds {
                 double bottom = Math.abs(measured.bottom() - height + 30) <= 2 ? height - 30 : measured.bottom();
                 yield Math.abs(measured.top() - top) <= 2 ? new HudBox(measured.left(), top, measured.right(), bottom) : measured;
             }
-            case "minecraft:air_level" -> new HudBox(measured.right() - 81, measured.top(), measured.right(), measured.bottom());
+            case "minecraft:air_level" -> {
+                int top = height - Minecraft.getInstance().gui.rightHeight + 10;
+                yield Math.abs(measured.top() - top) <= 1 && Math.abs(measured.bottom() - top - 9) <= 1
+                        ? new HudBox(measured.right() - 81, top, measured.right(), top + 9)
+                        : new HudBox(measured.right() - 81, measured.top(), measured.right(), measured.bottom());
+            }
+            // 定位标记随视角移动，解除跟随后仍以整条定位栏为缩放支点。
+            case "minecraft:contextual_info_bar" -> new HudBox(center - 91, height - 31, center + 91, height - 22);
             default -> measured;
         };
     }

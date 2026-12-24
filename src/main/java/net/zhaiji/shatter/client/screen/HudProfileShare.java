@@ -154,8 +154,8 @@ final class HudProfileShare {
         HudProfileList list = this.screen.list(modeRow + 1);
         this.screen.button(0, 0, 2, CommonComponents.GUI_CANCEL, this.screen::onClose);
         Button apply = this.screen.button(0, 1, 2, modeLabel(this.mode), () -> this.confirm(preview));
-        this.screen.cycle(modeRow, text("import.mode"), CycleButton.<Mode>builder(HudProfileShare::modeLabel)
-                .withValues(Mode.values()).withInitialValue(this.mode), mode -> {
+        this.screen.cycle(modeRow, text("import.mode"), CycleButton.builder(HudProfileShare::modeLabel, this.mode)
+                .withValues(Mode.values()), mode -> {
             this.mode = mode;
             this.updatePreview(preview, list, apply);
         });

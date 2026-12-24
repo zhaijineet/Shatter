@@ -2,7 +2,7 @@ package net.zhaiji.shatter.client.scale;
 
 import com.mojang.blaze3d.platform.Window;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.zhaiji.shatter.client.screen.HudProfilesScreen;
@@ -11,11 +11,11 @@ import net.zhaiji.shatter.config.ShatterClientConfig;
 import net.zhaiji.shatter.mixin.ClientHooksAccessor;
 import net.zhaiji.shatter.mixin.WindowAccessor;
 
-import javax.annotation.Nullable;
+import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 public final class ScaleRuntime {
-    private record View(Window window, GuiMetrics metrics, @Nullable GuiGraphics graphics, boolean backgroundLayer) {}
+    private record View(Window window, GuiMetrics metrics, @Nullable GuiGraphicsExtractor graphics, float projectionScale, boolean backgroundLayer) {}
 
     private static final CallScope<View> ACTIVE = new CallScope<>();
     private static boolean refreshing;
@@ -122,9 +122,14 @@ public final class ScaleRuntime {
         return horizontal ? metrics.projectionWidth() : metrics.projectionHeight();
     }
 
-    public static double externalScale(Window window, double requested) {
-        GuiMetrics current = current(window);
-        return current == null ? requested : GuiMetrics.externalScale(requested, current.scale(), nativeScale(window));
+    public static double scale(Window window) {
+        GuiMetrics metrics = current(window);
+        return metrics == null ? nativeScale(window) : metrics.scale();
+    }
+
+    public static float projectionScale() {
+        View view = ACTIVE.current();
+        return view == null ? 1.0F : view.projectionScale();
     }
 
     public static void layout(Minecraft minecraft, GuiMetrics metrics, Runnable action) {
@@ -134,7 +139,7 @@ public final class ScaleRuntime {
             return;
         }
         ACTIVE.run(new View(minecraft.getWindow(), metrics, previous == null ? null : previous.graphics(),
-                previous != null && previous.backgroundLayer()), action);
+                projectionScale(), previous != null && previous.backgroundLayer()), action);
     }
 
     public static void input(Minecraft minecraft, Runnable action) {
@@ -149,10 +154,8 @@ public final class ScaleRuntime {
         View previous = ACTIVE.current();
         if (previous == null) {
             action.run();
-        } else if (previous.graphics() == null) {
-            ACTIVE.run(null, action);
         } else {
-            GuiProjection.nestedFrame(previous.graphics(), () -> ACTIVE.run(null, action));
+            ACTIVE.run(null, action);
         }
     }
 
@@ -161,24 +164,20 @@ public final class ScaleRuntime {
         return view != null && view.backgroundLayer();
     }
 
-    public static void draw(GuiGraphics graphics, GuiMetrics metrics, Runnable action) {
+    public static void draw(GuiGraphicsExtractor graphics, GuiMetrics metrics, Runnable action) {
         draw(graphics, metrics, false, action);
     }
 
-    public static void draw(GuiGraphics graphics, GuiMetrics metrics, boolean backgroundLayer, Runnable action) {
+    public static void draw(GuiGraphicsExtractor graphics, GuiMetrics metrics, boolean backgroundLayer, Runnable action) {
         Window window = Minecraft.getInstance().getWindow();
         View previous = ACTIVE.current();
-        boolean nested = previous != null && previous.graphics() != null;
-        ACTIVE.run(new View(window, metrics, graphics, backgroundLayer), () -> {
-            if (!nested && metrics.scale() == nativeScale(window)) {
-                action.run();
-            } else {
-                GuiProjection.draw(graphics, metrics, action);
-            }
-        });
+        float previousScale = previous != null && previous.graphics() == graphics ? previous.projectionScale() : 1.0F;
+        float projectionScale = (float) (metrics.scale() / nativeScale(window));
+        View view = new View(window, metrics, graphics, projectionScale, backgroundLayer);
+        ACTIVE.run(view, () -> GuiProjection.draw(graphics, previousScale, projectionScale, action));
     }
 
-    public static void drawHud(GuiGraphics graphics, Runnable action) {
+    public static void drawHud(GuiGraphicsExtractor graphics, Runnable action) {
         draw(graphics, hud(Minecraft.getInstance()), action);
     }
 
@@ -206,7 +205,7 @@ public final class ScaleRuntime {
     private static void resizeIfChanged(Minecraft minecraft, Screen screen) {
         GuiMetrics metrics = screen(minecraft, screen);
         if (screen.width != metrics.width() || screen.height != metrics.height()) {
-            resizeLayer(minecraft, screen, metrics, () -> screen.resize(minecraft, metrics.width(), metrics.height()));
+            resizeLayer(minecraft, screen, metrics, () -> screen.resize(metrics.width(), metrics.height()));
         }
     }
 

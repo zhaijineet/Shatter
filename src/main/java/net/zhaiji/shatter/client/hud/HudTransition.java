@@ -1,13 +1,13 @@
 package net.zhaiji.shatter.client.hud;
 
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.util.Util;
 import net.zhaiji.shatter.client.hud.HudProfiles.Effect;
 import net.zhaiji.shatter.client.scale.GuiMetrics;
 import net.zhaiji.shatter.client.scale.ScaleRuntime;
+import org.jetbrains.annotations.Nullable;
 
-import javax.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.HashSet;

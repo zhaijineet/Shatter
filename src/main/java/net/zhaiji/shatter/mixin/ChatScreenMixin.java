@@ -2,63 +2,38 @@ package net.zhaiji.shatter.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import net.minecraft.client.GuiMessageTag;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.ActiveTextCollector;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.gui.screens.ChatScreen;
-import net.minecraft.network.chat.Style;
 import net.zhaiji.shatter.client.hud.HudChat;
-import net.zhaiji.shatter.client.hud.HudMeasurement;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-
-import javax.annotation.Nullable;
 
 @Mixin(ChatScreen.class)
 public abstract class ChatScreenMixin {
     @WrapOperation(
-            method = "render",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/ChatComponent;render(Lnet/minecraft/client/gui/GuiGraphics;IIIZ)V")
+            method = "extractRenderState",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/ChatComponent;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/gui/Font;IIILnet/minecraft/client/gui/components/ChatComponent$DisplayMode;Z)V")
     )
-    private void shatter$renderChat(ChatComponent chat, GuiGraphics graphics, int ticks, int mouseX, int mouseY, boolean focused,
-                                    Operation<Void> original) {
-        HudChat view = HudChat.at(mouseX, mouseY);
-        if (view == null) {
-            HudMeasurement.hide(graphics, () -> original.call(chat, graphics, ticks, mouseX, mouseY, focused));
-            return;
+    private void shatter$renderChat(ChatComponent chat, GuiGraphicsExtractor graphics, Font font, int ticks, int mouseX, int mouseY,
+                                    ChatComponent.DisplayMode mode, boolean insertions, Operation<Void> original) {
+        HudChat view = HudChat.current();
+        if (view != null) {
+            view.draw(graphics, () -> original.call(chat, graphics, font, ticks, mouseX, mouseY, mode, insertions));
         }
-        int cursorX = (int) Math.floor(view.mouseX());
-        int cursorY = (int) Math.floor(view.mouseY());
-        view.draw(graphics, () -> original.call(chat, graphics, ticks, cursorX, cursorY, focused));
-    }
-
-    @Nullable
-    @WrapOperation(
-            method = "render",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/ChatComponent;getMessageTagAt(DD)Lnet/minecraft/client/GuiMessageTag;")
-    )
-    private GuiMessageTag shatter$messageTag(ChatComponent chat, double mouseX, double mouseY, Operation<GuiMessageTag> original) {
-        HudChat view = HudChat.at(mouseX, mouseY);
-        return view == null ? null : original.call(chat, view.mouseX(), view.inputY());
-    }
-
-    @Nullable
-    @WrapOperation(
-            method = "getComponentStyleAt",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/ChatComponent;getClickedComponentStyleAt(DD)Lnet/minecraft/network/chat/Style;")
-    )
-    private Style shatter$messageStyle(ChatComponent chat, double mouseX, double mouseY, Operation<Style> original) {
-        HudChat view = HudChat.at(mouseX, mouseY);
-        return view == null ? null : original.call(chat, view.mouseX(), view.inputY());
     }
 
     @WrapOperation(
             method = "mouseClicked",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/ChatComponent;handleChatQueueClicked(DD)Z")
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/ChatComponent;captureClickableText(Lnet/minecraft/client/gui/ActiveTextCollector;IILnet/minecraft/client/gui/components/ChatComponent$DisplayMode;)V")
     )
-    private boolean shatter$clickQueue(ChatComponent chat, double mouseX, double mouseY, Operation<Boolean> original) {
-        HudChat view = HudChat.at(mouseX, mouseY);
-        // 原版队列贴着屏幕左边，只检查了右边界。
-        return view != null && view.mouseX() >= 0 && original.call(chat, view.mouseX(), view.inputY());
+    private void shatter$clickChat(ChatComponent chat, ActiveTextCollector collector, int screenHeight, int ticks,
+                                   ChatComponent.DisplayMode mode, Operation<Void> original) {
+        HudChat view = HudChat.current();
+        if (view != null) {
+            original.call(chat, collector, view.prepareClick(collector, screenHeight), ticks, mode);
+        }
     }
 }

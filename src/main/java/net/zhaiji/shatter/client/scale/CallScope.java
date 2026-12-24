@@ -1,6 +1,6 @@
 package net.zhaiji.shatter.client.scale;
 
-import javax.annotation.Nullable;
+import org.jetbrains.annotations.Nullable;
 
 final class CallScope<Value> {
     private final ThreadLocal<Value> current = new ThreadLocal<>();
