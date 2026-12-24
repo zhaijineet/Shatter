@@ -56,7 +56,7 @@ final class HudBindings {
                 followers.computeIfAbsent(rule.parent(), ignored -> new ArrayList<>()).add(id);
                 if (!available(id) || !available(rule.parent())) {
                     // 暂停无效关系而不覆盖磁盘规则；位置跟随的倍率始终属于自身。
-                    rule = HudRule.DEFAULT.scale(rule.link() == Link.FOLLOW ? rule.scale() : 1).locked(rule.locked());
+                    rule = HudRule.DEFAULT.scale(rule.link() == Link.FOLLOW ? rule.scale() : 1).opacity(rule.opacity()).locked(rule.locked());
                     suspended.put(id, rule);
                 }
             }
@@ -70,7 +70,7 @@ final class HudBindings {
                 tracked.add(id);
             }
             active |= rule.link() == Link.GROUP || rule.link() == Link.FOLLOW || rule.anchor() != Anchor.NATIVE
-                    || rule.scale() != 1 || rule.offsetX() != 0 || rule.offsetY() != 0;
+                    || rule.scale() != 1 || rule.opacity() != 1 || rule.offsetX() != 0 || rule.offsetY() != 0;
         }
         followers.replaceAll((id, children) -> children.stream().sorted().toList());
         this.followers = Map.copyOf(followers);

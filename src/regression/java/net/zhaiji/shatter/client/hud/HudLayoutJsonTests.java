@@ -33,7 +33,30 @@ final class HudLayoutJsonTests {
         invalidInputs();
         merge();
         selection();
+        opacity();
         System.out.println("Shatter: HUD JSON validation, selection, missing elements and group remapping passed");
+    }
+
+    private static void opacity() {
+        HudLayout layout = HudLayout.DEFAULT.update(Map.of(FOOD, HudRule.DEFAULT.opacity(0.8)));
+        check(layout.active() && !layout.requiresBounds(FOOD) && layout.equals(roundTrip(layout)));
+        check(HudRule.DEFAULT.opacity(0).opacity() == 0.01 && HudRule.DEFAULT.opacity(2).opacity() == 1);
+        check(HudRule.DEFAULT.opacity(Double.NaN).equals(HudRule.DEFAULT));
+        HudLayout grouped = SPACE.link(layout, List.of(HEALTH), FOOD, Link.GROUP);
+        String group = grouped.root(FOOD);
+        grouped = grouped.update(Map.of(group, grouped.rule(group).opacity(0.5)));
+        check(grouped.opacity(HEALTH) == 0.5 && grouped.opacity(FOOD) == 0.4);
+        HudLayout linked = SPACE.link(grouped, List.of(LABEL), FOOD, Link.FULL);
+        linked = SPACE.link(linked, List.of(METER), LABEL, Link.FULL);
+        linked = SPACE.link(linked, List.of(ENERGY), LABEL, Link.FOLLOW);
+        check(linked.opacity(ENERGY) == 1 && linked.opacity(LABEL) == 0.4 && linked.opacity(METER) == 0.4);
+        check(linked.equals(roundTrip(linked)) && linked.toggleHidden(List.of(group)).opacity(METER) == 0.4);
+        HudLayout separate = HudGroups.dissolve(SPACE, grouped, group);
+        check(separate.opacity(FOOD) == 0.4 && separate.opacity(HEALTH) == 0.5);
+        check(grouped.update(Map.of(group, grouped.rule(group).opacity(1))).opacity(FOOD) == 0.8);
+        check(SPACE.position(layout, FOOD, HudRule.Anchor.TOP).opacity(FOOD) == 0.8);
+        check(layout.toggleLock(FOOD).resetUnlocked().opacity(FOOD) == 0.8);
+        check(layout.resetSelected(List.of(FOOD)).empty());
     }
 
     private static void invalidInputs() {
@@ -59,6 +82,11 @@ final class HudLayoutJsonTests {
         invalid(moved, object -> rule(object, HEALTH).addProperty("scale", "1"));
         invalid(moved, object -> rule(object, HEALTH).addProperty("scale", 4.1));
         invalid(moved, object -> rule(object, HEALTH).addProperty("scale", Double.POSITIVE_INFINITY));
+        invalid(moved, object -> rule(object, HEALTH).remove("opacity"));
+        invalid(moved, object -> rule(object, HEALTH).addProperty("opacity", "0.5"));
+        invalid(moved, object -> rule(object, HEALTH).addProperty("opacity", Double.NaN));
+        invalid(moved, object -> rule(object, HEALTH).addProperty("opacity", 0));
+        invalid(moved, object -> rule(object, HEALTH).addProperty("opacity", 1.01));
         invalid(moved, object -> rule(object, HEALTH).addProperty("locked", "false"));
         invalid(moved, object -> rule(object, HEALTH).addProperty("anchor", "missing"));
         invalid(moved, object -> rule(object, HEALTH).remove("offsetX"));

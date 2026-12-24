@@ -87,6 +87,8 @@ final class HudPanel {
     private final List<Component> information = new ArrayList<>();
     private List<FormattedCharSequence> lines = List.of();
     private ScaleSliderButton slider;
+    private ScaleSliderButton opacitySlider;
+    private ScaleSliderButton inputSlider;
     private Button preview;
     private Button restorePosition;
     private EditBox search;
@@ -95,7 +97,7 @@ final class HudPanel {
     private String renameValue;
     private EditBox horizontal;
     private EditBox vertical;
-    private EditBox scale;
+    private EditBox percentInput;
     private EditBox focused;
     private String original;
     private AbstractWidget pressed;
@@ -151,7 +153,7 @@ final class HudPanel {
     }
 
     private boolean draggingSlider() {
-        return slider != null && pressed == slider;
+        return pressed instanceof ScaleSliderButton;
     }
 
     List<AbstractWidget> activeWidgets() {
@@ -159,7 +161,7 @@ final class HudPanel {
             return List.of();
         }
         if (draggingSlider()) {
-            return List.of(slider);
+            return List.of(pressed);
         }
         return widgets.stream().filter(AbstractWidget::isActive).toList();
     }
@@ -263,8 +265,10 @@ final class HudPanel {
         keyboard.setFocused(null);
         widgets.clear();
         slider = null;
+        opacitySlider = null;
+        inputSlider = null;
         preview = null;
-        scale = null;
+        percentInput = null;
         horizontal = null;
         vertical = null;
         search = null;
@@ -369,6 +373,11 @@ final class HudPanel {
             slider = new ScaleSliderButton(left, bottom, panelWidth, editor.percent(), editor.modifiers, editor::previewPercent);
             slider.label(selectionName());
             widgets.add(slider);
+            bottom += 24;
+            opacitySlider = new ScaleSliderButton(left, bottom, panelWidth, editor.opacityPercent(), editor.modifiers, editor::setOpacity, 1, 100);
+            opacitySlider.label(text("opacity"));
+            opacitySlider.mixed(editor.mixedOpacity());
+            widgets.add(opacitySlider);
             bottom += 24;
         } else if (!selection.isEmpty()) {
             describeRestrictions();
@@ -509,6 +518,7 @@ final class HudPanel {
         }
         switch (editor.selectionReset()) {
             case SIZE -> actions.add(new Action(text("reset_size"), editor::resetScale, true, editor.resetHint(text("reset_size"))));
+            case OPACITY -> actions.add(new Action(text("reset_opacity"), () -> editor.setOpacity(100), true, editor.resetHint(text("reset_opacity"))));
             case POSITION -> actions.add(new Action(text("reset_position"), editor::resetPosition, true, editor.resetHint(text("reset_position"))));
             case OPTIONS -> actions.add(new Action(text("reset"), () -> open(Page.RESET), true, editor.resetHint(text("reset_hint"))));
             case NONE -> {}
@@ -1168,7 +1178,7 @@ final class HudPanel {
     }
 
     private void buildReset() {
-        top = Math.max(6, height / 2 - 53);
+        top = Math.max(6, height / 2 - (page == Page.RESET ? 65 : 53));
         int row = top + 22;
         if (page == Page.CONFIRM) {
             lines = font.split(resetConfirmation(), panelWidth);
@@ -1187,6 +1197,10 @@ final class HudPanel {
             title = text("reset_title", targets);
             button(left, row, half, text("reset_size"), () -> applyAndReturn(editor::resetScale)).active = editor.canResetScale();
             button(left + half + 4, row, half, text("position"), () -> applyAndReturn(editor::resetPosition)).active = editor.canResetPosition();
+            if (editor.canResetOpacity()) {
+                button(left, row + 24, panelWidth, text("reset_opacity"), () -> applyAndReturn(() -> editor.setOpacity(100)));
+                row += 24;
+            }
             button(left, row + 24, panelWidth, text(selection.size() > 1 ? "reset_selected" : "reset_element"), () -> applyAndReturn(editor::resetSelected))
                     .active = editor.canResetSelected();
             button(left, row + 52, panelWidth, CommonComponents.GUI_BACK, this::back);
@@ -1205,8 +1219,9 @@ final class HudPanel {
             refreshDetails();
         }
         if (draggingSlider()) {
-            slider.setPercent(editor.percent());
-            slider.render(graphics, mouseX, mouseY, partialTick);
+            ScaleSliderButton active = (ScaleSliderButton) pressed;
+            syncSlider(active);
+            active.render(graphics, mouseX, mouseY, partialTick);
             return;
         }
         if (movable()) {
@@ -1226,7 +1241,11 @@ final class HudPanel {
             line(graphics, title, top + (listing() ? 2 : 0));
         }
         if (!information.isEmpty()) {
-            int y = page == Page.BASIC ? (slider == null ? preview : slider).getBottom() + 5 : top + 16;
+            AbstractWidget last = opacitySlider == null ? preview : opacitySlider;
+            if (inputSlider != null && inputSlider == opacitySlider) {
+                last = percentInput;
+            }
+            int y = page == Page.BASIC ? last.getBottom() + 5 : top + 16;
             for (Component message : information) {
                 line(graphics, message, y);
                 y += 13;
@@ -1300,10 +1319,20 @@ final class HudPanel {
         return editing() || modal() || at(mouseX, mouseY) != null;
     }
 
-    private void enterScale() {
-        scale = slider.input();
-        widgets.set(widgets.indexOf(slider), scale);
-        focus(scale);
+    private void syncSlider(ScaleSliderButton active) {
+        if (active == opacitySlider) {
+            active.setPercent(editor.opacityPercent());
+            active.mixed(editor.mixedOpacity());
+        } else {
+            active.setPercent(editor.percent());
+        }
+    }
+
+    private void enterPercent(ScaleSliderButton active) {
+        inputSlider = active;
+        percentInput = active.input();
+        widgets.set(widgets.indexOf(active), percentInput);
+        focus(percentInput);
     }
 
     boolean mouseClicked(double mouseX, double mouseY, int button) {
@@ -1319,23 +1348,28 @@ final class HudPanel {
             }
             return true;
         }
-        if (button == InputConstants.MOUSE_BUTTON_RIGHT && slider != null && target == slider) {
-            enterScale();
+        if (button == InputConstants.MOUSE_BUTTON_RIGHT && target instanceof ScaleSliderButton active) {
+            if (focused != null) {
+                finish(true);
+                rebuild();
+                return true;
+            }
+            enterPercent(active);
             return true;
         }
         if (button != InputConstants.MOUSE_BUTTON_LEFT) {
             return focused != null || blocksShortcuts();
         }
         if (target != focused && focused != null) {
-            boolean typingScale = focused == scale;
+            boolean typingPercent = focused == percentInput;
             finish(true);
-            if (typingScale) {
+            if (typingPercent) {
                 rebuild();
                 return true;
             }
         }
         if (focused == null) {
-            keyboard.setFocused(target == slider ? slider : null);
+            keyboard.setFocused(target instanceof ScaleSliderButton ? target : null);
         }
         if (target == null && !modal()) {
             return false;
@@ -1349,9 +1383,12 @@ final class HudPanel {
             list.press(mouseX, mouseY);
         } else if (target != null && target.active) {
             pressed = target;
-            if (target == slider) {
-                editor.beginSlider();
-                slider.mouseClicked(mouseX, mouseY, button);
+            if (target instanceof ScaleSliderButton active) {
+                editor.beginSlider(active == opacitySlider);
+                active.mouseClicked(mouseX, mouseY, button);
+                if (active == opacitySlider && editor.mixedOpacity()) {
+                    editor.setOpacity(editor.opacityPercent());
+                }
             } else if (target instanceof EditBox input) {
                 if (input != focused) {
                     focus(input);
@@ -1370,10 +1407,10 @@ final class HudPanel {
         captured = false;
         AbstractWidget target = pressed;
         pressed = null;
-        if (target != null && target == slider) {
-            slider.mouseReleased(mouseX, mouseY, button);
+        if (target instanceof ScaleSliderButton active) {
+            active.mouseReleased(mouseX, mouseY, button);
             editor.endControl(true);
-            slider.setPercent(editor.percent());
+            syncSlider(active);
         } else if (target instanceof Button) {
             target.mouseClicked(mouseX, mouseY, button);
         } else if (target == null && listing() && list.release(mouseX, mouseY)) {
@@ -1386,7 +1423,7 @@ final class HudPanel {
     boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
         if (captured && button == InputConstants.MOUSE_BUTTON_LEFT) {
             if (draggingSlider()) {
-                slider.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+                pressed.mouseDragged(mouseX, mouseY, button, dragX, dragY);
             } else if (listing()) {
                 list.drag(mouseY);
             }
@@ -1395,11 +1432,13 @@ final class HudPanel {
     }
 
     boolean mouseScrolled(double mouseX, double mouseY, double amount) {
-        if (captured || scale != null || actionKey != NO_KEY) {
+        if (captured || percentInput != null || actionKey != NO_KEY) {
             return true;
         }
         if (listing()) {
             list.scroll(amount);
+        } else if (opacitySlider != null && at(mouseX, mouseY) == opacitySlider) {
+            editor.scrollOpacity(amount);
         } else if (slider != null && at(mouseX, mouseY) == slider) {
             editor.scrollSize(amount);
         }
@@ -1432,13 +1471,19 @@ final class HudPanel {
         if (input == search || input == rename) {
             return;
         }
-        if (input == scale) {
-            if (commit && !original.equals(value)) {
-                editor.setPercent(slider.inputPercent(input));
+        if (input == percentInput) {
+            if (commit && !value.isEmpty() && !original.equals(value)) {
+                int percent = inputSlider.inputPercent(input);
+                if (inputSlider == opacitySlider) {
+                    editor.setOpacity(percent);
+                } else {
+                    editor.setPercent(percent);
+                }
             }
-            widgets.set(widgets.indexOf(input), slider);
-            scale = null;
-            keyboard.setFocused(slider);
+            widgets.set(widgets.indexOf(input), inputSlider);
+            percentInput = null;
+            keyboard.setFocused(inputSlider);
+            inputSlider = null;
             return;
         }
         editor.endControl(commit);
@@ -1485,9 +1530,9 @@ final class HudPanel {
             }
             return true;
         }
-        if (slider != null && slider.isFocused() && (keyCode == InputConstants.KEY_LEFT || keyCode == InputConstants.KEY_RIGHT)) {
-            slider.keyPressed(keyCode, scanCode, modifiers);
-            slider.setPercent(editor.percent());
+        if (keyboard.getFocused() instanceof ScaleSliderButton active && (keyCode == InputConstants.KEY_LEFT || keyCode == InputConstants.KEY_RIGHT)) {
+            active.keyPressed(keyCode, scanCode, modifiers);
+            syncSlider(active);
             return true;
         }
         if (keyCode == InputConstants.KEY_F2 && list.isFocused() && page == Page.LIST) {
@@ -1544,8 +1589,8 @@ final class HudPanel {
             if (list.activate(keyCode)) {
                 open(Page.BASIC);
             }
-        } else if (slider != null && slider.isFocused()) {
-            enterScale();
+        } else if (keyboard.getFocused() instanceof ScaleSliderButton active) {
+            enterPercent(active);
         } else if (keyboard.getFocused() instanceof Button button) {
             button.keyPressed(keyCode, scanCode, modifiers);
         }
@@ -1564,7 +1609,7 @@ final class HudPanel {
         finish(false);
         if (draggingSlider()) {
             editor.endControl(false);
-            slider.setPercent(editor.percent());
+            syncSlider((ScaleSliderButton) pressed);
         }
         captured = false;
         pressed = null;

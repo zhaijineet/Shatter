@@ -4,7 +4,7 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.Set;
 
-public record HudRule(Anchor anchor, double offsetX, double offsetY, double scale, boolean locked, Link link, String parent) {
+public record HudRule(Anchor anchor, double offsetX, double offsetY, double scale, double opacity, boolean locked, Link link, String parent) {
     public enum Anchor {
         NATIVE(0.5, 0.5), TOP_LEFT(0, 0), TOP(0.5, 0), TOP_RIGHT(1, 0), LEFT(0, 0.5), CENTER(0.5, 0.5),
         RIGHT(1, 0.5), BOTTOM_LEFT(0, 1), BOTTOM(0.5, 1), BOTTOM_RIGHT(1, 1);
@@ -32,6 +32,14 @@ public record HudRule(Anchor anchor, double offsetX, double offsetY, double scal
     public static final HudRule DEFAULT = new HudRule(Anchor.NATIVE, 0, 0, 1, false, Link.NONE, "");
     private static volatile HudBindings defaults = new HudBindings(Map.of());
 
+    public HudRule(Anchor anchor, double offsetX, double offsetY, double scale, boolean locked, Link link, String parent) {
+        this(anchor, offsetX, offsetY, scale, 1, locked, link, parent);
+    }
+
+    public HudRule opacity(double value) {
+        return Double.isFinite(value) ? new HudRule(anchor, offsetX, offsetY, scale, Math.clamp(value, 0.01, 1), locked, link, parent) : this;
+    }
+
     public static void installDefaults(Map<String, HudRule> defaults) {
         HudRule.defaults = new HudBindings(defaults);
     }
@@ -53,7 +61,7 @@ public record HudRule(Anchor anchor, double offsetX, double offsetY, double scal
     }
 
     public HudRule offset(double horizontal, double vertical) {
-        return new HudRule(anchor, limit(horizontal), limit(vertical), scale, locked, link, parent);
+        return new HudRule(anchor, limit(horizontal), limit(vertical), scale, opacity, locked, link, parent);
     }
 
     private static double limit(double value) {
@@ -69,10 +77,10 @@ public record HudRule(Anchor anchor, double offsetX, double offsetY, double scal
             return this;
         }
         double value = sharesAdjustment() ? Math.clamp(multiplier, 0.0625, 16.0) : Math.clamp(multiplier, 0.25, 4.0);
-        return new HudRule(anchor, offsetX, offsetY, value, locked, link, parent);
+        return new HudRule(anchor, offsetX, offsetY, value, opacity, locked, link, parent);
     }
 
     public HudRule locked(boolean value) {
-        return new HudRule(anchor, offsetX, offsetY, scale, value, link, parent);
+        return new HudRule(anchor, offsetX, offsetY, scale, opacity, value, link, parent);
     }
 }

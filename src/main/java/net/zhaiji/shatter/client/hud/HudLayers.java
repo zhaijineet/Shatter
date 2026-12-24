@@ -23,7 +23,7 @@ import java.util.Set;
 public final class HudLayers {
     public enum Origin { LIVE, PREVIEW, PROVIDED, FALLBACK, PRESET, HISTORY, UNKNOWN }
 
-    private record Layer(String id, HudLayerBounds bounds, boolean hidden, boolean provider, ResourceLocation container) {}
+    private record Layer(String id, HudLayerBounds bounds, boolean hidden, double opacity, boolean provider, ResourceLocation container) {}
     private record Plan(HudLayout layout, boolean inspecting, Map<ResourceLocation, Layer> layers, List<Layer> tracked,
                         boolean providers, Map<String, HudTransform> transforms) {}
     private static final class Frame {
@@ -137,7 +137,7 @@ public final class HudLayers {
                 boolean measure = inspecting || layout.requiresBounds(id);
                 boolean hidden = layout.hidden(id);
                 if (editable(id) && (measure || hidden || !layout.rule(id).equals(HudRule.DEFAULT))) {
-                    Layer layer = new Layer(id, measure ? STATES.get(id) : null, hidden, extensions.hasBounds(id), extensions.container(id));
+                    Layer layer = new Layer(id, measure ? STATES.get(id) : null, hidden, layout.opacity(id), extensions.hasBounds(id), extensions.container(id));
                     layers.put(name, layer);
                     if (measure) {
                         tracked.add(layer);
@@ -150,13 +150,11 @@ public final class HudLayers {
     }
 
     public static void frame(GuiGraphics graphics, List<GuiLayerManager.NamedLayer> layers, Runnable render) {
+        HudOpacity.beginFrame();
         HudTransition transition = HudTransition.frame();
         if (transition != null && transition.metrics().scale() != Minecraft.getInstance().getWindow().getGuiScale()) {
             ScaleRuntime.draw(graphics, transition.metrics(), () -> frame(graphics, layers, render, transition));
             return;
-        }
-        if (transition == null) {
-            HudOpacity.release();
         }
         frame(graphics, layers, render, transition);
     }
@@ -267,7 +265,7 @@ public final class HudLayers {
             if (editable(id) && STATES.get(id).live() == null && !current.layout().hidden(id)) {
                 HudLayerBounds state = STATES.get(id);
                 HudTransform transform = current.layout().transform(id, BOUNDS, width, height);
-                state.preview(extensions.preview(id, graphics, transform, state.source()));
+                HudMeasurement.opacity(graphics, current.layout().opacity(id), () -> state.preview(extensions.preview(id, graphics, transform, state.source())));
             }
         }
         for (String id : previews) {
@@ -339,6 +337,13 @@ public final class HudLayers {
             measured(layer, HudMeasurement.captureHidden(frame.graphics, transform, render, layer.container() != null), true);
         } else if (layer.hidden()) {
             HudMeasurement.hide(frame.graphics, () -> draw(layer, transform, render));
+        } else if (layer.opacity() < 1) {
+            boolean sprites = switch (layer.id()) {
+                case "minecraft:player_health", "minecraft:food_level", "minecraft:armor_level", "minecraft:air_level",
+                     "minecraft:vehicle_health", "minecraft:experience_bar", "minecraft:jump_meter" -> true;
+                default -> false;
+            };
+            HudOpacity.draw(frame.graphics, layer.opacity(), () -> draw(layer, transform, render), sprites);
         } else {
             draw(layer, transform, render);
         }

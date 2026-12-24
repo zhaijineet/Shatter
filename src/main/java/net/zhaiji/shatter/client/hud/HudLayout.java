@@ -197,7 +197,7 @@ public final class HudLayout {
     HudRule registeredBinding(String id) {
         HudRule initial = HudRule.initial(id);
         // 位置跟随只接管位置；从完全跟随切回时保留实际倍率，而非相对上级的倍率。
-        return initial.link() == Link.FOLLOW ? initial.scale(parentScale(id) * effective(id).scale()) : initial;
+        return initial.link() == Link.FOLLOW ? initial.scale(parentScale(id) * effective(id).scale()).opacity(opacity(id)) : initial;
     }
 
     public boolean relationLocked(String id) {
@@ -300,6 +300,14 @@ public final class HudLayout {
 
     public boolean explicitlyHidden(String id) {
         return hidden.contains(id);
+    }
+
+    public double opacity(String id) {
+        HudRule rule = effective(id);
+        while (rule.link() == Link.FULL) {
+            rule = effective(rule.parent());
+        }
+        return rule.link() == Link.GROUP ? rule.opacity() * effective(rule.parent()).opacity() : rule.opacity();
     }
 
     public boolean hidden(String id) {

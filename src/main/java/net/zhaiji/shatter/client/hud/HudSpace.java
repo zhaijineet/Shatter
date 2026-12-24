@@ -208,7 +208,7 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
         if (!editingGroup.isEmpty() || rule.locked() || rule.link() == Link.FOLLOW) {
             return layout;
         }
-        HudRule positioned = new HudRule(anchor, 0, 0, rule.scale(), false, Link.NONE, "");
+        HudRule positioned = new HudRule(anchor, 0, 0, rule.scale(), rule.opacity(), false, Link.NONE, "");
         return protectLocked(layout, layout.update(Map.of(root, positioned)));
     }
 
@@ -305,7 +305,7 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
             return null;
         }
         HudTransform before = transform(layout, id);
-        HudRule rule = new HudRule(anchor, 0, 0, before.scale(), layout.locked(id), Link.NONE, "");
+        HudRule rule = new HudRule(anchor, 0, 0, before.scale(), Math.max(0.01, layout.opacity(id)), layout.locked(id), Link.NONE, "");
         if (layout.source(id, bounds) == null && (anchor != Anchor.NATIVE || before.scale() != 1)) {
             return null;
         }
@@ -354,7 +354,7 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
             if (Math.abs(horizontal) > HudRule.MAX_OFFSET || Math.abs(vertical) > HudRule.MAX_OFFSET) {
                 return layout;
             }
-            changes.put(id, new HudRule(Anchor.NATIVE, 0, 0, scale, false, link, parent).offset(horizontal, vertical));
+            changes.put(id, new HudRule(Anchor.NATIVE, 0, 0, scale, previous.opacity(), false, link, parent).offset(horizontal, vertical));
         }
         return protectLocked(layout, layout.update(changes));
     }

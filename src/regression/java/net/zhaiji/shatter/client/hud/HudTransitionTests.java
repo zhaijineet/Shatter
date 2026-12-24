@@ -60,7 +60,26 @@ public final class HudTransitionTests {
         automaticBounds(Effect.SMOOTH);
         automaticBounds(Effect.FADE);
         parentAnchor();
+        opacity();
         System.out.println("Shatter: HUD transition endpoints, unchanged layers, visibility, interruptions and screen projection passed");
+    }
+
+    private static void opacity() {
+        String id = "test:opacity";
+        GuiMetrics metrics = new GuiMetrics(1280, 720, 2);
+        HudLayout source = HudLayout.DEFAULT.update(Map.of(id, HudRule.DEFAULT.opacity(0.8)));
+        HudLayout target = HudLayout.DEFAULT.update(Map.of(id, HudRule.DEFAULT.opacity(0.3)));
+        HudProfile first = new HudProfile(new UUID(0, 1).toString(), "First", source, 1);
+        HudProfile second = new HudProfile(new UUID(0, 2).toString(), "Second", target, 1);
+        HudTransition transition = new HudTransition(null, first, second, metrics, Effect.SMOOTH, 1000, null);
+        check(transition.advance(0) && transition.advance(500));
+        Appearance middle = transition.appearance(id, HudTransform.IDENTITY, Map.of(), Map.of());
+        check(middle.opacity() == 0.55);
+        HudTransition reverse = new HudTransition(null, second, first, metrics, Effect.SMOOTH, 1000, transition);
+        check(reverse.advance(500) && reverse.appearance(id, HudTransform.IDENTITY, Map.of(), Map.of()).equals(middle));
+        Appearance moved = new Appearance(new HudTransform(2, 5, 0), 0.3);
+        check(interpolate(Effect.FADE, 0.25, middle, moved).opacity() == 0.275);
+        check(interpolate(Effect.FADE, 0.75, middle, moved).opacity() == 0.15);
     }
 
     private static void automaticBounds(Effect effect) {

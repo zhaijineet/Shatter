@@ -216,7 +216,9 @@ public final class HudMeasurement {
     }
 
     public static void rectangle(GuiGraphics graphics, double left, double top, double right, double bottom, double depth) {
-        if (active == null || !active.measuring || active.graphics != graphics || left == right || top == bottom) {
+        boolean measuring = active != null && active.measuring && active.graphics == graphics;
+        boolean capturing = HudOpacity.capturing(graphics);
+        if ((!measuring && !capturing) || left == right || top == bottom) {
             return;
         }
         Matrix4f matrix = graphics.pose().last().pose();
@@ -226,7 +228,12 @@ public final class HudMeasurement {
         double positionY = matrix.m01() * centerX + matrix.m11() * centerY + matrix.m21() * depth + matrix.m31();
         double halfWidth = (Math.abs(matrix.m00() * (right - left)) + Math.abs(matrix.m10() * (bottom - top))) * 0.5;
         double halfHeight = (Math.abs(matrix.m01() * (right - left)) + Math.abs(matrix.m11() * (bottom - top))) * 0.5;
-        active.include(positionX - halfWidth, positionY - halfHeight, positionX + halfWidth, positionY + halfHeight);
+        if (capturing) {
+            HudOpacity.capture(positionX - halfWidth, positionY - halfHeight, positionX + halfWidth, positionY + halfHeight);
+        }
+        if (measuring) {
+            active.include(positionX - halfWidth, positionY - halfHeight, positionX + halfWidth, positionY + halfHeight);
+        }
     }
 
     private void include(double left, double top, double right, double bottom) {
