@@ -20,8 +20,8 @@ public final class HudLayoutJson {
     private static final Pattern IDENTIFIER = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
     private static final Pattern GROUP = Pattern.compile(HudLayout.GROUP_PREFIX + "[1-9][0-9]*");
     private static final Set<String> ELEMENT_FIELDS = Set.of("id", "hidden", "detached", "rule", "original", "name");
-    private static final Set<String> RULE_FIELDS = Set.of("anchor", "offsetX", "offsetY", "scale", "locked", "link", "parent");
-    private static final Set<String> TRANSFORM_FIELDS = Set.of("anchor", "offsetX", "offsetY", "scale");
+    private static final Set<String> RULE_FIELDS = Set.of("anchor", "offsetX", "offsetY", "scale", "opacity", "locked", "link", "parent");
+    private static final Set<String> TRANSFORM_FIELDS = Set.of("anchor", "offsetX", "offsetY", "scale", "opacity");
 
     private HudLayoutJson() {}
 
@@ -67,6 +67,7 @@ public final class HudLayoutJson {
         object.addProperty("offsetX", rule.offsetX());
         object.addProperty("offsetY", rule.offsetY());
         object.addProperty("scale", rule.scale());
+        object.addProperty("opacity", rule.opacity());
         return object;
     }
 
@@ -117,7 +118,7 @@ public final class HudLayoutJson {
 
     private static HudRule transform(JsonObject object, boolean locked, Link link, String parent) {
         return new HudRule(Anchor.valueOf(string(object, "anchor")), number(object, "offsetX"), number(object, "offsetY"),
-                number(object, "scale"), locked, link, parent);
+                number(object, "scale"), number(object, "opacity"), locked, link, parent);
     }
 
     private static void validate(HudLayout layout, String id) {
@@ -158,6 +159,7 @@ public final class HudLayoutJson {
 
     private static boolean validTransform(HudRule rule) {
         return Math.abs(rule.offsetX()) <= HudRule.MAX_OFFSET && Math.abs(rule.offsetY()) <= HudRule.MAX_OFFSET
+                && rule.opacity() >= 0.01 && rule.opacity() <= 1
                 && Double.isFinite(rule.scale()) && rule.scale(rule.scale()).equals(rule);
     }
 
@@ -314,7 +316,7 @@ public final class HudLayoutJson {
                 // 仍在跟随该元素的下级保存的是相对倍率，直接置为1可能导致下级越界。
                 boolean parent = layout.followers(id).stream().anyMatch(child -> saved.contains(child) && layout.rule(child).link() == Link.FULL);
                 double scale = rule.link() == Link.FULL && !parent ? 1 : combinedScale(layout, rule);
-                HudRule independent = HudRule.DEFAULT.scale(scale).locked(rule.locked() || rule.link() == Link.GROUP && layout.locked(rule.parent()));
+                HudRule independent = HudRule.DEFAULT.scale(scale).opacity(layout.opacity(id)).locked(rule.locked() || rule.link() == Link.GROUP && layout.locked(rule.parent()));
                 if (HudLayout.isGroup(id) || detached.contains(id) || !independent.equals(HudRule.DEFAULT)) {
                     rules.put(id, independent);
                 }
@@ -344,7 +346,7 @@ public final class HudLayoutJson {
 
         private static HudRule remap(HudRule rule, Map<String, String> renamed) {
             String parent = renamed.get(rule.parent());
-            return parent == null ? rule : new HudRule(rule.anchor(), rule.offsetX(), rule.offsetY(), rule.scale(),
+            return parent == null ? rule : new HudRule(rule.anchor(), rule.offsetX(), rule.offsetY(), rule.scale(), rule.opacity(),
                     rule.locked(), rule.link(), parent);
         }
     }

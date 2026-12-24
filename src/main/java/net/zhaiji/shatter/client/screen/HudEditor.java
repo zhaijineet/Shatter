@@ -50,6 +50,7 @@ final class HudEditor {
     private InputConstants.Key previewKey;
     private double relativeBase;
     private HudSpace sliderSpace;
+    private boolean adjustingOpacity;
     private HudLayout controlPreview;
     private long messageUntil;
     private Component message;
@@ -380,8 +381,48 @@ final class HudEditor {
         return space.resizeToPercent(initial, roots, percent);
     }
 
-    void beginSlider() {
-        sliderSpace = space().snapshot();
+    int opacityPercent() {
+        return (int) Math.round(layout().rule(adjustableSelection().getFirst()).opacity() * 100);
+    }
+
+    boolean mixedOpacity() {
+        List<String> targets = adjustableSelection();
+        double opacity = layout().rule(targets.getFirst()).opacity();
+        return targets.stream().anyMatch(id -> layout().rule(id).opacity() != opacity);
+    }
+
+    private HudLayout opacity(int percent, List<String> targets) {
+        HudLayout current = history.current();
+        Map<String, HudRule> changes = new LinkedHashMap<>();
+        for (String id : targets) {
+            changes.put(id, current.rule(id).opacity(percent / 100.0));
+        }
+        return current.update(changes);
+    }
+
+    void setOpacity(int percent) {
+        List<String> targets = adjustableSelection();
+        HudLayout next = opacity(percent, targets);
+        if (adjustingOpacity) {
+            controlPreview = next;
+        } else {
+            change(next, "opacity", targets);
+        }
+    }
+
+    void scrollOpacity(double amount) {
+        List<String> targets = adjustableSelection();
+        int percent = opacityPercent() + (amount > 0 ? 1 : -1) * modifiers.scaleStep(0);
+        history.change(opacity(percent, targets), "opacity", Util.getMillis(), description("opacity", targets).getString());
+    }
+
+    boolean canResetOpacity() {
+        return adjustableSelection().stream().anyMatch(id -> layout().rule(id).opacity() != 1);
+    }
+
+    void beginSlider(boolean opacity) {
+        adjustingOpacity = opacity;
+        sliderSpace = opacity ? null : space().snapshot();
         controlPreview = history.current();
     }
 
@@ -396,10 +437,15 @@ final class HudEditor {
 
     void endControl(boolean commit) {
         if (commit && controlPreview != null) {
-            change(controlPreview, sliderSpace == null ? "move" : "scale", movable());
+            if (adjustingOpacity) {
+                change(controlPreview, "opacity", adjustableSelection());
+            } else {
+                change(controlPreview, sliderSpace == null ? "move" : "scale", movable());
+            }
         }
         controlPreview = null;
         sliderSpace = null;
+        adjustingOpacity = false;
     }
 
     void scrollSize(double amount) {
@@ -430,12 +476,12 @@ final class HudEditor {
                 original = HudRule.DEFAULT;
             }
             if (position) {
-                rule = new HudRule(Anchor.NATIVE, original.offsetX(), original.offsetY(), rule.scale(), rule.locked(), rule.link(), rule.parent());
+                rule = new HudRule(Anchor.NATIVE, original.offsetX(), original.offsetY(), rule.scale(), rule.opacity(), rule.locked(), rule.link(), rule.parent());
             }
             if (size) {
                 rule = rule.scale(current.clampScale(id, original.scale()));
             }
-            changes.put(id, rule);
+            changes.put(id, position && size ? rule.opacity(original.opacity()) : rule);
         }
         HudLayout next = space.apply(current, changes);
         if (position && size) {
@@ -445,7 +491,7 @@ final class HudEditor {
     }
 
     enum Reset {
-        NONE, SIZE, POSITION, OPTIONS;
+        NONE, SIZE, OPACITY, POSITION, OPTIONS;
 
         static Reset choose(HudLayout current, HudLayout size, HudLayout position, HudLayout selected) {
             if (size.equals(current) && position.equals(current)) {
@@ -460,7 +506,11 @@ final class HudEditor {
     }
 
     Reset selectionReset() {
-        return Reset.choose(layout(), reset(false, true), reset(true, false), reset(true, true));
+        HudLayout selected = reset(true, true);
+        if (canResetOpacity()) {
+            return opacity(100, adjustableSelection()).equals(selected) ? Reset.OPACITY : Reset.OPTIONS;
+        }
+        return Reset.choose(layout(), reset(false, true), reset(true, false), selected);
     }
 
     boolean canResetPosition() {

@@ -15,14 +15,21 @@ import java.time.Duration;
 import java.util.function.IntConsumer;
 
 final class ScaleSliderButton extends AbstractSliderButton {
-    private static final int MINIMUM = 25;
-    private static final int MAXIMUM = 400;
+    private final int minimum;
+    private final int maximum;
+    private boolean mixed;
     private final HudModifiers adjustments;
     private final IntConsumer onChange;
     private Component name;
 
     ScaleSliderButton(int left, int top, int width, int percent, HudModifiers adjustments, IntConsumer onChange) {
+        this(left, top, width, percent, adjustments, onChange, 25, 400);
+    }
+
+    ScaleSliderButton(int left, int top, int width, int percent, HudModifiers adjustments, IntConsumer onChange, int minimum, int maximum) {
         super(left, top, width, 20, Component.empty(), 0.0);
+        this.minimum = minimum;
+        this.maximum = maximum;
         this.adjustments = adjustments;
         this.onChange = onChange;
         this.setPercent(percent);
@@ -35,18 +42,23 @@ final class ScaleSliderButton extends AbstractSliderButton {
         this.updateMessage();
     }
 
+    void mixed(boolean mixed) {
+        this.mixed = mixed;
+        updateMessage();
+    }
+
     EditBox input() {
         EditBox input = new EditBox(Minecraft.getInstance().font, this.getX(), this.getY(), this.width, this.height, this.getMessage());
         input.setMaxLength(9);
         input.setFilter(value -> value.chars().allMatch(Character::isDigit));
-        input.setValue(Integer.toString(this.percent()));
+        input.setValue(mixed ? "" : Integer.toString(this.percent()));
         input.setHighlightPos(0);
         return input;
     }
 
     int inputPercent(EditBox input) {
         String value = input.getValue();
-        return value.isEmpty() ? this.percent() : Math.clamp(Integer.parseInt(value), MINIMUM, MAXIMUM);
+        return value.isEmpty() ? this.percent() : Math.clamp(Integer.parseInt(value), minimum, maximum);
     }
 
     void startEditing() {
@@ -58,7 +70,7 @@ final class ScaleSliderButton extends AbstractSliderButton {
     }
 
     void setPercent(int percent) {
-        this.value = (Math.clamp(percent, MINIMUM, MAXIMUM) - MINIMUM) / (double) (MAXIMUM - MINIMUM);
+        this.value = (Math.clamp(percent, minimum, maximum) - minimum) / (double) (maximum - minimum);
         this.updateMessage();
     }
 
@@ -68,19 +80,19 @@ final class ScaleSliderButton extends AbstractSliderButton {
     }
 
     private int percent() {
-        return MINIMUM + (int) Math.round(this.value * (MAXIMUM - MINIMUM));
+        return minimum + (int) Math.round(this.value * (maximum - minimum));
     }
 
     @Override
     protected void updateMessage() {
-        Component value = Component.literal(this.percent() + "%");
+        Component value = mixed ? HudPanel.text("opacity_mixed") : Component.literal(this.percent() + "%");
         this.setMessage(this.name == null ? value : CommonComponents.optionNameValue(this.name, value));
     }
 
     @Override
     public void extractScrollingStringOverContents(ActiveTextCollector output, Component message, int margin) {
         Font font = Minecraft.getInstance().font;
-        if (this.name == null || font.width(message) <= this.width - margin * 2) {
+        if (mixed || this.name == null || font.width(message) <= this.width - margin * 2) {
             super.extractScrollingStringOverContents(output, message, margin);
             return;
         }
@@ -93,6 +105,7 @@ final class ScaleSliderButton extends AbstractSliderButton {
 
     @Override
     protected void applyValue() {
+        this.mixed = false;
         this.setPercent(this.percent());
         this.onChange.accept(this.percent());
     }

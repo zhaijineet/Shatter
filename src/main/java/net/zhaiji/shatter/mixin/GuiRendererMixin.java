@@ -25,10 +25,12 @@ import java.util.function.Supplier;
 public abstract class GuiRendererMixin {
     @Shadow @Final private List<?> meshesToDraw;
     @Unique private final List<Integer> shatter$copies = new ArrayList<>();
+    @Unique private final List<HudOpacity> shatter$regions = new ArrayList<>();
 
     @Inject(method = "addElementToMesh", at = @At("TAIL"))
     private void shatter$splitLayer(GuiElementRenderState element, CallbackInfo callback) {
-        if (element == HudOpacity.START) {
+        if (element instanceof HudOpacity marker && marker.start()) {
+            shatter$regions.add(marker);
             shatter$copies.add(meshesToDraw.size());
         }
     }
@@ -44,7 +46,7 @@ public abstract class GuiRendererMixin {
                 if (cursor < split) {
                     original.call(label, target, fog, transforms, indices, indexType, cursor, split);
                 }
-                HudOpacity.copy(target);
+                shatter$regions.get(index).copy(target);
                 cursor = split;
             }
         }
@@ -57,6 +59,7 @@ public abstract class GuiRendererMixin {
             HudOpacity.release();
         } else {
             shatter$copies.clear();
+            shatter$regions.clear();
         }
     }
 

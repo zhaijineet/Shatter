@@ -34,7 +34,7 @@ public final class HudGroups {
             if (Math.abs(horizontal) > HudRule.MAX_OFFSET || Math.abs(vertical) > HudRule.MAX_OFFSET) {
                 return layout;
             }
-            children.put(id, new HudRule(Anchor.NATIVE, horizontal, vertical, space.transform(layout, id).scale(), false, Link.GROUP, group));
+            children.put(id, new HudRule(Anchor.NATIVE, horizontal, vertical, space.transform(layout, id).scale(), layout.opacity(id), false, Link.GROUP, group));
         }
         if (Math.abs(origin.offsetX()) > HudRule.MAX_OFFSET || Math.abs(origin.offsetY()) > HudRule.MAX_OFFSET) {
             return layout;

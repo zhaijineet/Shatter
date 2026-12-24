@@ -190,12 +190,12 @@ public final class HudMeasurement {
 
     @Nullable
     public static ScreenRectangle submitted(GuiRenderState state, ScreenArea area, @Nullable ScreenRectangle bounds) {
-        if (bounds != null && active != null && active.state == state && !(area instanceof HudOpacity)) {
-            if (active.measuring && (hidden != state || active.captureScissors != null)) {
+        if (bounds != null && !(area instanceof HudOpacity)) {
+            if (active != null && active.state == state && active.measuring && (hidden != state || active.captureScissors != null)) {
                 active.measure(area, bounds);
             }
             if (hidden != state) {
-                HudOpacity.begin(state);
+                HudOpacity.include(state, bounds);
             }
         }
         return hidden == state ? null : bounds;

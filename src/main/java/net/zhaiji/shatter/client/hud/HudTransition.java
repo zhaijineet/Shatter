@@ -184,7 +184,7 @@ public final class HudTransition {
     }
 
     private static Appearance appearance(HudLayout layout, String id, HudTransform transform) {
-        return new Appearance(transform, layout.hidden(id) ? 0 : 1);
+        return new Appearance(transform, layout.hidden(id) ? 0 : layout.opacity(id));
     }
 
     static Appearance reproject(Appearance source, double ratio, HudBox original, HudBox current) {

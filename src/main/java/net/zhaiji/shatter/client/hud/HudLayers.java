@@ -24,7 +24,7 @@ import java.util.Set;
 public final class HudLayers {
     public enum Origin { LIVE, PREVIEW, PROVIDED, FALLBACK, PRESET, HISTORY, UNKNOWN }
 
-    private record Layer(String id, HudLayerBounds bounds, boolean hidden, boolean provider, Identifier container) {}
+    private record Layer(String id, HudLayerBounds bounds, boolean hidden, double opacity, boolean provider, Identifier container) {}
     private record Plan(HudLayout layout, boolean inspecting, Map<Identifier, Layer> layers, List<Layer> tracked,
                         boolean providers, Map<String, HudTransform> transforms) {}
     private static final class Frame {
@@ -142,7 +142,7 @@ public final class HudLayers {
                 boolean measure = inspecting || layout.requiresBounds(id);
                 boolean hidden = layout.hidden(id);
                 if (editable(id) && (measure || hidden || !layout.rule(id).equals(HudRule.DEFAULT))) {
-                    Layer layer = new Layer(id, measure ? STATES.get(id) : null, hidden, extensions.hasBounds(id), extensions.container(id));
+                    Layer layer = new Layer(id, measure ? STATES.get(id) : null, hidden, layout.opacity(id), extensions.hasBounds(id), extensions.container(id));
                     layers.put(name, layer);
                     if (measure) {
                         tracked.add(layer);
@@ -272,7 +272,7 @@ public final class HudLayers {
             if (!LATE_LAYERS.contains(id) && editable(id) && STATES.get(id).live() == null && !current.layout().hidden(id)) {
                 HudLayerBounds state = STATES.get(id);
                 HudTransform transform = current.layout().transform(id, BOUNDS, width, height);
-                state.preview(extensions.preview(id, graphics, transform, state.source()));
+                HudMeasurement.opacity(graphics, current.layout().opacity(id), () -> state.preview(extensions.preview(id, graphics, transform, state.source())));
             }
         }
         for (String id : previews) {
@@ -322,7 +322,7 @@ public final class HudLayers {
             HudLayerBounds state = layer.bounds();
             if (state != null && state.live() == null && !layer.hidden() && previews.contains(id) && editable(id)) {
                 HudTransform transform = current.plan.layout().transform(id, BOUNDS, width, height);
-                state.preview(extensions.preview(id, graphics, transform, state.source()));
+                HudMeasurement.opacity(graphics, layer.opacity(), () -> state.preview(extensions.preview(id, graphics, transform, state.source())));
                 publish(id, state.previewSource());
             }
         });
@@ -400,6 +400,8 @@ public final class HudLayers {
             measured(layer, HudMeasurement.captureHidden(frame.graphics, transform, render, layer.container() != null), true);
         } else if (layer.hidden()) {
             HudMeasurement.hide(frame.graphics, () -> draw(layer, transform, render));
+        } else if (layer.opacity() < 1) {
+            HudMeasurement.opacity(frame.graphics, layer.opacity(), () -> draw(layer, transform, render));
         } else {
             draw(layer, transform, render);
         }

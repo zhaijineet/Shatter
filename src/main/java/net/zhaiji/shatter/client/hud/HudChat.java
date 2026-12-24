@@ -8,9 +8,9 @@ import net.zhaiji.shatter.client.scale.ScaleRuntime;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3x2f;
 
-public record HudChat(@Nullable GuiMetrics hud, HudTransform transform) {
+public record HudChat(@Nullable GuiMetrics hud, HudTransform transform, double opacity) {
     private static final String CHAT = "minecraft:chat";
-    private static final HudChat UNCHANGED = new HudChat(null, HudTransform.IDENTITY);
+    private static final HudChat UNCHANGED = new HudChat(null, HudTransform.IDENTITY, 1);
     private static double nativeHorizontal;
     private static double nativeVertical;
 
@@ -30,18 +30,20 @@ public record HudChat(@Nullable GuiMetrics hud, HudTransform transform) {
         }
         GuiMetrics hud = ScaleRuntime.hud(Minecraft.getInstance());
         HudTransform transform = layout.transform(CHAT, HudLayers.bounds(), hud.width(), hud.height());
+        double opacity = layout.opacity(CHAT);
         if (transform.identity()) {
-            return UNCHANGED;
+            return opacity == 1 ? UNCHANGED : new HudChat(null, transform, opacity);
         }
-        return new HudChat(hud, new HudTransform(transform.scale(), transform.horizontal(nativeHorizontal), transform.vertical(nativeVertical)));
+        return new HudChat(hud, new HudTransform(transform.scale(), transform.horizontal(nativeHorizontal), transform.vertical(nativeVertical)), opacity);
     }
 
     public void draw(GuiGraphicsExtractor graphics, Runnable render) {
         if (hud == null) {
-            render.run();
+            HudMeasurement.opacity(graphics, opacity, render);
             return;
         }
-        ScaleRuntime.draw(graphics, hud, ScaleRuntime.isBackgroundLayer(), () -> HudMeasurement.transform(graphics, transform, render));
+        ScaleRuntime.draw(graphics, hud, ScaleRuntime.isBackgroundLayer(), () ->
+                HudMeasurement.opacity(graphics, opacity, () -> HudMeasurement.transform(graphics, transform, render)));
     }
 
     public int prepareClick(ActiveTextCollector collector, int screenHeight) {
