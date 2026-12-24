@@ -1431,6 +1431,7 @@ final class HudPanel {
     }
 
     boolean mouseScrolled(double mouseX, double mouseY, double amount) {
+        refresh();
         if (captured || percentInput != null || actionKey != NO_KEY) {
             return true;
         }
@@ -1491,6 +1492,7 @@ final class HudPanel {
     }
 
     boolean keyPressed(KeyEvent event) {
+        refresh();
         int keyCode = event.key();
         if (captured) {
             if (keyCode == InputConstants.KEY_ESCAPE) {

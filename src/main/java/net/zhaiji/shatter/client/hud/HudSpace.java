@@ -354,7 +354,8 @@ public record HudSpace(Map<String, HudBox> bounds, int width, int height, String
             if (Math.abs(horizontal) > HudRule.MAX_OFFSET || Math.abs(vertical) > HudRule.MAX_OFFSET) {
                 return layout;
             }
-            changes.put(id, new HudRule(Anchor.NATIVE, 0, 0, scale, previous.opacity(), false, link, parent).offset(horizontal, vertical));
+            double opacity = link == Link.FOLLOW ? Math.max(0.01, layout.opacity(id)) : previous.opacity();
+            changes.put(id, new HudRule(Anchor.NATIVE, 0, 0, scale, opacity, false, link, parent).offset(horizontal, vertical));
         }
         return protectLocked(layout, layout.update(changes));
     }
