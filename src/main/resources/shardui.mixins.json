@@ -1,0 +1,44 @@
+{
+  "required": true,
+  "package": "net.zhaiji.shardui.mixin",
+  "minVersion": "0.8.7",
+  "plugin": "net.zhaiji.shardui.mixin.ShardUIMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  },
+  "mixinextras": {
+    "minVersion": "0.5.0"
+  },
+  "client": [
+    "AbstractCommandBlockEditScreenAccessor",
+    "AbstractSliderButtonAccessor",
+    "ChatScreenAccessor",
+    "ChatScreenMixin",
+    "ClientHooksAccessor",
+    "ClientHooksMixin",
+    "CommandSuggestionsAccessor",
+    "EditBoxAccessor",
+    "GameRendererMixin",
+    "GuiAccessor",
+    "GuiChatMixin",
+    "GuiGraphicsMixin",
+    "GuiLayerManagerMixin",
+    "InventoryScreenMixin",
+    "JeiMouseUtilMixin",
+    "KeyboardHandlerMixin",
+    "MinecraftMixin",
+    "MouseHandlerMixin",
+    "OptionsScreenMixin",
+    "ProductiveBeesBeeRendererMixin",
+    "RecipeBookComponentAccessor",
+    "ScreenMixin",
+    "ShareToLanScreenMixin",
+    "WindowAccessor",
+    "WindowMixin"
+  ]
+}
