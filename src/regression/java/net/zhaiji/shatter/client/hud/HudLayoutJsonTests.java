@@ -51,6 +51,10 @@ final class HudLayoutJsonTests {
         linked = SPACE.link(linked, List.of(ENERGY), LABEL, Link.FOLLOW);
         check(linked.opacity(ENERGY) == 1 && linked.opacity(LABEL) == 0.4 && linked.opacity(METER) == 0.4);
         check(linked.equals(roundTrip(linked)) && linked.toggleHidden(List.of(group)).opacity(METER) == 0.4);
+        HudLayout positionOnly = SPACE.link(linked, List.of(LABEL), FOOD, Link.FOLLOW);
+        check(positionOnly.opacity(LABEL) == 0.4 && positionOnly.opacity(METER) == 0.4);
+        positionOnly = positionOnly.update(Map.of(group, grouped.rule(group).opacity(1)));
+        check(positionOnly.opacity(FOOD) == 0.8 && roundTrip(positionOnly).opacity(METER) == 0.4);
         HudLayout separate = HudGroups.dissolve(SPACE, grouped, group);
         check(separate.opacity(FOOD) == 0.4 && separate.opacity(HEALTH) == 0.5);
         check(grouped.update(Map.of(group, grouped.rule(group).opacity(1))).opacity(FOOD) == 0.8);
