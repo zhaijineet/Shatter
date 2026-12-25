@@ -80,6 +80,7 @@ public class ClientEventHandler {
         event.register(KeyMappings.MOVE_LEFT);
         event.register(KeyMappings.MOVE_RIGHT);
         event.register(KeyMappings.HUD_MULTI_SELECT);
+        event.register(KeyMappings.HUD_RENAME);
         event.register(KeyMappings.HUD_LOCK);
         event.register(KeyMappings.HUD_HIDE);
         event.register(KeyMappings.HUD_BYPASS_SNAP);

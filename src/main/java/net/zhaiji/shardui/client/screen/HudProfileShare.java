@@ -4,17 +4,16 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.zhaiji.shardui.client.hud.HudLayout;
 import net.zhaiji.shardui.client.hud.HudLayoutJson;
 import net.zhaiji.shardui.client.hud.HudProfile;
+import net.zhaiji.shardui.client.hud.HudSearch;
 import net.zhaiji.shardui.client.hud.HudProfiles;
 import net.zhaiji.shardui.client.hud.HudProfiles.Mode;
 import net.zhaiji.shardui.client.hud.HudProfiles.Preview;
 
-import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -29,6 +28,7 @@ final class HudProfileShare {
     private final HudProfilesScreen screen;
     private final HudProfile profile;
     private final Set<String> selected = new HashSet<>();
+    private final HudShareList.BrowseState browse = new HudShareList.BrowseState();
     private String query = "";
     private boolean includeMultiplier;
     private Mode mode;
@@ -70,13 +70,12 @@ final class HudProfileShare {
     }
 
     private void exportOptions(List<String> ids) {
-        HudShareList list = this.screen.shareList(4);
-        var search = this.screen.input(3, text("export.search"), this.query, 256, query -> {
+        HudShareList list = this.screen.shareList(4, this.browse);
+        var search = this.screen.input(3, text("export.search"), this.query, HudSearch.MAX_LENGTH, query -> {
             this.query = query;
             list.filter(query);
         });
-        search.setTooltip(Tooltip.create(HudPanel.text("search_hint")));
-        search.setTooltipDelay(Duration.ofMillis(650));
+        this.screen.searchMenu(search, list);
         Button all = this.screen.button(2, 0, 2, text("export.all"), () -> list.selectMatches(true));
         Button none = this.screen.button(2, 1, 2, text("export.none"), () -> list.selectMatches(false));
         list.populate(this.profile.layout(), ids, this.selected, () -> {

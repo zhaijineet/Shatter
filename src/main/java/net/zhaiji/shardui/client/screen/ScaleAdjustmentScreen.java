@@ -221,6 +221,9 @@ public final class ScaleAdjustmentScreen extends Screen {
                     .create(left, actions, width, 20, text("mode"), (button, value) -> {
                         this.draft.setMode(this.target, value);
                         this.updateSelection();
+                        if (value != Mode.INDEPENDENT) {
+                            this.setFocused(this.mode);
+                        }
                     }));
             actions += 25;
         }
@@ -287,9 +290,11 @@ public final class ScaleAdjustmentScreen extends Screen {
         }
         if (this.choosingTarget) {
             this.setInitialFocus(this.target.equals("gui") ? this.defaultScale : this.list);
-        } else {
+        } else if (this.slider.active) {
             this.setInitialFocus(this.slider);
             this.slider.startEditing();
+        } else {
+            this.setInitialFocus(this.mode);
         }
     }
 
@@ -343,7 +348,11 @@ public final class ScaleAdjustmentScreen extends Screen {
         this.previewDirty = true;
         int percent = ScaleLabels.percent(this.draft, this.target);
         this.slider.setPercent(percent);
-        this.reset.active = percent != 100;
+        boolean independent = this.mode == null || this.draft.mode(this.target) == Mode.INDEPENDENT;
+        this.slider.active = independent;
+        this.slider.setTooltip(Tooltip.create(independent ? text("input_hint") : text("following_hint")));
+        this.reset.active = independent && percent != 100;
+        this.reset.setTooltip(independent ? null : Tooltip.create(text("following_hint")));
         if (this.mode != null) {
             this.mode.setValue(this.draft.mode(this.target));
         }
@@ -672,7 +681,7 @@ public final class ScaleAdjustmentScreen extends Screen {
             this.setFocused(this.profileButton);
             return true;
         }
-        if (!this.choosingTarget && this.slider.isMouseOver(mouseX, mouseY)) {
+        if (!this.choosingTarget && this.slider.active && this.slider.isMouseOver(mouseX, mouseY)) {
             if (button == InputConstants.MOUSE_BUTTON_RIGHT) {
                 this.slider.visible = false;
                 this.input = this.addRenderableWidget(this.slider.input());
@@ -739,7 +748,7 @@ public final class ScaleAdjustmentScreen extends Screen {
         if (this.isPreviewing() || this.input != null || this.isDragging() || this.actionKey != NO_KEY) {
             return true;
         }
-        if (!this.choosingTarget && this.slider.isMouseOver(mouseX, mouseY) && scrollY != 0) {
+        if (!this.choosingTarget && this.slider.active && this.slider.isMouseOver(mouseX, mouseY) && scrollY != 0) {
             int step = this.modifiers.scaleStep(0);
             this.slider.step(scrollY > 0 ? step : -step);
             return true;

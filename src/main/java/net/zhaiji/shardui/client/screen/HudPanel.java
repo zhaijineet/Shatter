@@ -92,6 +92,7 @@ final class HudPanel {
     private Button preview;
     private Button restorePosition;
     private EditBox search;
+    private HudSearchMenu suggestions;
     private EditBox rename;
     private String renameTarget;
     private String renameValue;
@@ -272,6 +273,7 @@ final class HudPanel {
         horizontal = null;
         vertical = null;
         search = null;
+        suggestions = null;
         gap = null;
         rename = null;
         restorePosition = null;
@@ -693,12 +695,11 @@ final class HudPanel {
         }
         list.init(left, searchRow + 32, panelWidth, row - (recent || page == Page.FOLLOWERS ? 30 : 6));
         search = new EditBox(font, left, searchRow, options ? panelWidth - 84 : panelWidth, 20, text("search"));
-        search.setMaxLength(128);
+        search.setMaxLength(net.zhaiji.shardui.client.hud.HudSearch.MAX_LENGTH);
         search.setValue(list.query());
         search.setHint(text("search").copy().withStyle(ChatFormatting.GRAY));
         search.setResponder(list::filter);
-        search.setTooltip(Tooltip.create(text("search_hint")));
-        search.setTooltipDelay(Duration.ofMillis(650));
+        suggestions = new HudSearchMenu(search, list::namespaces);
         widgets.add(search);
         if (options) {
             button(left + panelWidth - 80, searchRow, 80, text(list.advanced() ? "filter_basic" : "filter_all"), () -> {
@@ -1218,13 +1219,9 @@ final class HudPanel {
         if (page == Page.DETAILS && !editing()) {
             refreshDetails();
         }
-        if (draggingSlider()) {
-            ScaleSliderButton active = (ScaleSliderButton) pressed;
+        if (pressed instanceof ScaleSliderButton active) {
             syncSlider(active);
-            active.render(graphics, mouseX, mouseY, partialTick);
-            return;
-        }
-        if (movable()) {
+        } else if (movable()) {
             place();
         } else {
             Screen screen = Minecraft.getInstance().screen;
@@ -1273,8 +1270,13 @@ final class HudPanel {
             graphics.drawString(font, "X", horizontal.getX() - 13, horizontal.getY() + 6, 0xFFFFFF);
             graphics.drawString(font, "Y", vertical.getX() - 13, vertical.getY() + 6, 0xFFFFFF);
         }
+        boolean overMenu = suggestions != null && suggestions.contains(mouseX, mouseY);
         for (AbstractWidget widget : widgets) {
-            widget.render(graphics, mouseX, mouseY, partialTick);
+            boolean ignoreMouse = overMenu || draggingSlider() && widget != pressed;
+            widget.render(graphics, ignoreMouse ? -1 : mouseX, ignoreMouse ? -1 : mouseY, partialTick);
+        }
+        if (suggestions != null) {
+            suggestions.render(graphics, mouseX, mouseY);
         }
     }
 
@@ -1340,8 +1342,12 @@ final class HudPanel {
         if (captured || actionKey != NO_KEY) {
             return true;
         }
+        if (suggestions != null && suggestions.press(mouseX, mouseY, button)) {
+            return true;
+        }
         AbstractWidget target = at(mouseX, mouseY);
-        if (button == InputConstants.MOUSE_BUTTON_RIGHT && page == Page.LIST && target == list) {
+        if (page == Page.LIST && target == list && (button == InputConstants.MOUSE_BUTTON_RIGHT
+                || KeyMappings.matches(KeyMappings.HUD_RENAME, InputConstants.Type.MOUSE.getOrCreate(button)))) {
             String id = list.renameTarget(mouseX, mouseY);
             if (id != null) {
                 beginRename(id);
@@ -1395,12 +1401,18 @@ final class HudPanel {
                 } else {
                     input.mouseClicked(mouseX, mouseY, button);
                 }
+                if (input == search) {
+                    suggestions.open();
+                }
             }
         }
         return true;
     }
 
     boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (suggestions != null && suggestions.release(mouseX, mouseY, button)) {
+            return true;
+        }
         if (!captured || button != InputConstants.MOUSE_BUTTON_LEFT) {
             return modal();
         }
@@ -1436,6 +1448,9 @@ final class HudPanel {
         if (captured || percentInput != null || actionKey != NO_KEY) {
             return true;
         }
+        if (suggestions != null && suggestions.scroll(mouseX, mouseY, amount)) {
+            return true;
+        }
         if (listing()) {
             list.scroll(amount);
         } else if (opacitySlider != null && at(mouseX, mouseY) == opacitySlider) {
@@ -1450,7 +1465,9 @@ final class HudPanel {
         focused = input;
         original = input.getValue();
         keyboard.setFocused(input);
-        if (input != search) {
+        if (input == search) {
+            suggestions.open();
+        } else {
             input.moveCursorToEnd(false);
             input.setHighlightPos(0);
         }
@@ -1505,6 +1522,9 @@ final class HudPanel {
             return true;
         }
         if (focused != null) {
+            if (focused == search && suggestions.key(keyCode, modifiers)) {
+                return true;
+            }
             if (keyCode == InputConstants.KEY_TAB) {
                 EditBox previous = focused;
                 finish(true);
@@ -1537,7 +1557,7 @@ final class HudPanel {
             syncSlider(active);
             return true;
         }
-        if (keyCode == InputConstants.KEY_F2 && list.isFocused() && page == Page.LIST) {
+        if (list.isFocused() && page == Page.LIST && KeyMappings.matches(KeyMappings.HUD_RENAME, InputConstants.getKey(keyCode, scanCode), modifiers)) {
             String id = list.renameTarget();
             if (id != null) {
                 beginRename(id);
