@@ -15,6 +15,7 @@ import net.zhaiji.shardui.client.hud.HudRule;
 import net.zhaiji.shardui.client.hud.HudSearch;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,14 +26,21 @@ import static net.zhaiji.shardui.client.screen.HudProfilesScreen.text;
 final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
     private final Map<String, List<Row>> sections = new LinkedHashMap<>();
     private final List<String> matches = new ArrayList<>();
+    private final BrowseState state;
     private Set<String> checked;
     private Runnable changed;
-    private HudSearch search;
     private Row hoveredRow;
     private long tooltipTime;
 
-    HudShareList(Minecraft minecraft, int width, int top, int height) {
+    static final class BrowseState {
+        private final Set<String> collapsed = new HashSet<>();
+        private HudSearch search = HudSearch.parse("");
+        private double beforeSearch;
+    }
+
+    HudShareList(Minecraft minecraft, int width, int top, int height, BrowseState state) {
         super(minecraft, width, height, top, 20);
+        this.state = state;
     }
 
     void populate(HudLayout layout, List<String> ids, Set<String> checked, Runnable changed) {
@@ -52,22 +60,41 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
         }
     }
 
+    List<String> namespaces() {
+        return List.copyOf(this.sections.keySet());
+    }
+
     void filter(String query) {
-        this.search = HudSearch.parse(query);
+        HudSearch previous = this.state.search;
+        HudSearch next = HudSearch.parse(query);
+        double scroll = this.scrollAmount();
+        if (!next.empty()) {
+            if (previous.empty()) {
+                this.state.beforeSearch = scroll;
+            }
+            scroll = 0;
+        } else if (next.empty() && !previous.empty()) {
+            scroll = this.state.beforeSearch;
+        }
+        this.state.search = next;
         this.refresh();
+        this.setScrollAmount(scroll);
     }
 
     private void refresh() {
         this.setFocused(null);
         this.clearEntries();
-        this.setScrollAmount(0);
         this.matches.clear();
         for (List<Row> section : this.sections.values()) {
             List<Row> members = section.stream().filter(Row::matches).toList();
             if (!members.isEmpty()) {
                 String mod = members.getFirst().element.mod();
-                this.addEntry(new Row(Component.literal(mod + " (" + members.size() + ")"), null, members));
-                members.forEach(this::addEntry);
+                Row heading = new Row(ListStyle.counted(Component.literal(mod), members.size(), section.size()), null, members);
+                heading.expanded = !this.state.search.empty() || !this.state.collapsed.contains(heading.namespace());
+                this.addEntry(heading);
+                if (heading.expanded) {
+                    members.forEach(this::addEntry);
+                }
                 members.forEach(member -> this.matches.add(member.element.id()));
             }
         }
@@ -82,12 +109,15 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
     }
 
     void selectMatches(boolean select) {
+        if (!canSelectMatches(select)) {
+            return;
+        }
         if (select) {
             this.checked.addAll(this.matches);
         } else {
             this.checked.removeAll(this.matches);
         }
-        if (!this.search.empty()) {
+        if (!this.state.search.empty()) {
             this.refresh();
         } else {
             this.changed.run();
@@ -129,8 +159,12 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
         }
 
         private boolean matches() {
-            return search.matches(this.element.id(), this.label.getString(), this.element.mod(), this.element.locked(),
+            return state.search.matches(this.element.id(), this.label.getString(), this.element.mod(), this.element.locked(),
                     this.element.hidden(), this.element.grouped(), this.element.modified(), checked.contains(this.element.id()));
+        }
+
+        private String namespace() {
+            return HudPanelList.namespace(this.members.getFirst().element.id());
         }
 
         private void activate() {
@@ -143,6 +177,13 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
                     visible.addAll(start, this.members);
                 }
                 this.expanded = !this.expanded;
+                if (state.search.empty()) {
+                    if (this.expanded) {
+                        state.collapsed.remove(namespace());
+                    } else {
+                        state.collapsed.add(namespace());
+                    }
+                }
                 replaceEntries(visible);
                 refreshScrollAmount();
                 setSelected(this);
@@ -153,7 +194,9 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
                 if (!this.matches()) {
                     int index = children().indexOf(this);
                     refresh();
-                    HudShareList.this.setFocused(children().get(Math.min(index, getItemCount() - 1)));
+                    if (!children().isEmpty()) {
+                        HudShareList.this.setFocused(children().get(Math.min(index, getItemCount() - 1)));
+                    }
                 } else {
                     changed.run();
                 }
@@ -165,16 +208,12 @@ final class HudShareList extends ObjectSelectionList<HudShareList.Row> {
             int left = this.getContentX();
             int top = this.getContentY();
             int height = this.getContentHeight();
-            if (this.element != null && checked.contains(this.element.id())) {
-                graphics.fill(left, top, this.getContentRight(), top + height, hovered ? 0x66FFFFFF : 0x50FFFFFF);
-                graphics.fill(left, top, left + 2, top + height, 0xFFFFFFFF);
-            } else if (hovered) {
-                graphics.fill(left, top, this.getContentRight(), top + height, 0x30FFFFFF);
-            }
+            ListStyle.background(graphics, left, top, this.getContentRight(), height, !this.members.isEmpty(),
+                    hovered, this.element != null && checked.contains(this.element.id()));
             if (!this.members.isEmpty()) {
                 ListArrow.draw(graphics, left + 4, top, height, this.expanded);
             }
-            int start = left + 4 + ListArrow.COLUMN_WIDTH;
+            int start = left + 4 + ListArrow.COLUMN_WIDTH + (this.element == null ? 0 : ListArrow.COLUMN_WIDTH);
             graphics.textRenderer().acceptScrolling(this.label, start, start, this.getContentRight() - 4, top, top + height);
             if (hovered && this.element != null) {
                 if (hoveredRow != this) {

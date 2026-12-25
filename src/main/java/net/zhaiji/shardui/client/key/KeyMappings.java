@@ -41,6 +41,7 @@ public class KeyMappings {
     public static final KeyMapping MOVE_RIGHT = new EditorMapping("hud_move_right", EditorContext.HUD, InputConstants.KEY_RIGHT);
     public static final KeyMapping HUD_MULTI_SELECT = new EditorMapping("hud_multi_select", EditorContext.HUD, InputConstants.KEY_LSHIFT);
     public static final KeyMapping HUD_HIDE = new EditorMapping("hud_hide", EditorContext.HUD, InputConstants.KEY_H);
+    public static final KeyMapping HUD_RENAME = new EditorMapping("hud_rename", EditorContext.HUD, InputConstants.UNKNOWN.getValue());
     public static final KeyMapping HUD_LOCK = new EditorMapping("hud_lock", EditorContext.HUD, InputConstants.KEY_LALT);
     public static final KeyMapping HUD_BYPASS_SNAP = new EditorMapping("hud_bypass_snap", EditorContext.HUD, InputConstants.KEY_LCONTROL);
     public static final KeyMapping PROFILE_PREVIOUS = profileKey("previous");

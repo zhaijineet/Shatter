@@ -31,12 +31,12 @@ import static net.zhaiji.shardui.client.screen.HudProfilesScreen.text;
 final class HudProfileEffects {
     private static final Identifier HEART = Identifier.withDefaultNamespace("hud/heart/full");
     private static final Identifier CONTAINER = Identifier.withDefaultNamespace("hud/heart/container");
+    private static final int HOLD_MILLIS = 650;
     private static final int STEPS = (MAX_DURATION_MILLIS - MIN_DURATION_MILLIS) / DURATION_STEP_MILLIS;
     private final HudProfilesScreen screen;
     private Effect effect = HudProfiles.effect();
     private int durationMillis = HudProfiles.durationMillis();
     private DurationSlider slider;
-    private boolean towardsRight = this.effect != Effect.NONE;
     private long started = Util.getMillis();
 
     HudProfileEffects(HudProfilesScreen screen) {
@@ -44,8 +44,7 @@ final class HudProfileEffects {
     }
 
     void show() {
-        boolean compact = this.screen.height < 130;
-        int rows = compact ? 4 : this.screen.height < 184 ? 5 : 6;
+        int rows = this.screen.height < 130 ? 4 : this.screen.height < 184 ? 5 : 6;
         this.screen.form(rows);
         this.screen.header(text("effects"), text("effects.hint"));
         var choices = CycleButton.builder(value -> text("effects." + value.name().toLowerCase(Locale.ROOT)), this.effect)
@@ -54,14 +53,12 @@ final class HudProfileEffects {
         this.slider = new DurationSlider(selector);
         this.slider.visible = this.effect != Effect.NONE;
         this.screen.widget(this.slider);
-        var replay = this.screen.button(compact ? 0 : 1, 0, compact ? 3 : 1, text("effects.replay"), this::replay);
+        var cancel = this.screen.button(0, 0, 2, CommonComponents.GUI_CANCEL, this.screen::onClose);
+        this.screen.button(0, 1, 2, CommonComponents.GUI_DONE, this::save);
         this.screen.draw((graphics, mouseX, mouseY, partialTick) -> {
             int top = (this.slider.visible ? this.slider.getBottom() : selector.getBottom()) + 4;
-            this.preview(graphics, selector.getX(), top, selector.getWidth(), replay.getY() - 4 - top);
+            this.preview(graphics, selector.getX(), top, selector.getWidth(), cancel.getY() - 4 - top);
         });
-        int columns = compact ? 3 : 2;
-        this.screen.button(0, columns - 2, columns, CommonComponents.GUI_CANCEL, this.screen::onClose);
-        this.screen.button(0, columns - 1, columns, CommonComponents.GUI_DONE, this::save);
     }
 
     private void select(Effect effect) {
@@ -71,7 +68,7 @@ final class HudProfileEffects {
             this.screen.setFocused(null);
             this.screen.setDragging(false);
         }
-        this.replay();
+        this.restartPreview();
     }
 
     private void save() {
@@ -101,12 +98,11 @@ final class HudProfileEffects {
             }
             this.durationMillis = milliseconds.intValueExact();
             this.screen.onClose();
-            this.replay();
+            this.restartPreview();
         });
     }
 
-    private void replay() {
-        this.towardsRight = !this.towardsRight;
+    private void restartPreview() {
         this.started = Util.getMillis();
     }
 
@@ -120,8 +116,11 @@ final class HudProfileEffects {
         double limit = Math.min((height - 2) / 9.0, width / 162.0);
         Appearance small = hearts(left + width * 0.25, middle, Math.min(1, limit));
         Appearance large = hearts(left + width * 0.75, middle, Math.min(1.5, limit));
-        double progress = Math.clamp((Util.getMillis() - this.started) / (double) this.durationMillis, 0, 1);
-        Appearance sample = HudTransition.interpolate(this.effect, progress, this.towardsRight ? small : large, this.towardsRight ? large : small);
+        long elapsed = Math.max(0L, Util.getMillis() - this.started);
+        int interval = HOLD_MILLIS + (this.effect == Effect.NONE ? 0 : this.durationMillis);
+        boolean towardsRight = elapsed / interval % 2 == 0;
+        double progress = Math.min(1.0, (elapsed % interval) / (double) this.durationMillis);
+        Appearance sample = HudTransition.interpolate(this.effect, progress, towardsRight ? small : large, towardsRight ? large : small);
         float scale = (float) sample.transform().scale();
         float alpha = (float) sample.opacity();
         graphics.pose().pushMatrix();
@@ -159,7 +158,7 @@ final class HudProfileEffects {
         @Override
         public void onRelease(MouseButtonEvent event) {
             super.onRelease(event);
-            replay();
+            restartPreview();
         }
 
         @Override
@@ -183,7 +182,7 @@ final class HudProfileEffects {
                 int step = event.isLeft() ? -DURATION_STEP_MILLIS : DURATION_STEP_MILLIS;
                 durationMillis = Math.clamp(durationMillis + step, MIN_DURATION_MILLIS, MAX_DURATION_MILLIS);
                 this.updateMessage();
-                replay();
+                restartPreview();
                 return true;
             }
             return super.keyPressed(event);

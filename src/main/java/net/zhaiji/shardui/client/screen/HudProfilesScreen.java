@@ -34,6 +34,8 @@ public final class HudProfilesScreen extends Screen {
     private Component heading;
     private Component hint;
     private Component notice;
+    private EditBox search;
+    private HudSearchMenu suggestions;
     private EditBox initialInput;
     private Button inputSubmit;
     private int headerTop;
@@ -81,6 +83,8 @@ public final class HudProfilesScreen extends Screen {
         this.panelWidth = Math.min(this.width - 12, 360);
         this.actionKey = -1;
         this.setDragging(false);
+        this.search = null;
+        this.suggestions = null;
         this.initialInput = null;
         this.inputSubmit = null;
         this.headerTop = 0;
@@ -109,6 +113,11 @@ public final class HudProfilesScreen extends Screen {
         super.setFocused(listener);
     }
 
+    void searchMenu(EditBox input, HudShareList list) {
+        this.search = input;
+        this.suggestions = new HudSearchMenu(input, list::namespaces);
+    }
+
     private void cancelListClick() {
         if (this.getFocused() instanceof HudProfileList list) {
             list.cancelClick();
@@ -119,6 +128,9 @@ public final class HudProfilesScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         this.cancelListClick();
+        if (this.suggestions != null && this.search.isFocused() && this.suggestions.key(event.key(), event.modifiers())) {
+            return true;
+        }
         if (this.actionKey != -1) {
             return true;
         }
@@ -128,7 +140,12 @@ public final class HudProfilesScreen extends Screen {
             this.actionKey = event.key();
             return true;
         }
-        return super.keyPressed(event);
+        boolean searching = this.suggestions != null && this.search.isFocused();
+        boolean handled = super.keyPressed(event);
+        if (!searching && this.suggestions != null && this.search.isFocused()) {
+            this.suggestions.open();
+        }
+        return handled;
     }
 
     @Override
@@ -144,12 +161,39 @@ public final class HudProfilesScreen extends Screen {
     }
 
     @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (this.suggestions != null && this.suggestions.press(event.x(), event.y(), event.button())) {
+            return true;
+        }
+        boolean handled = super.mouseClicked(event, doubleClick);
+        if (this.suggestions != null && this.search.isMouseOver(event.x(), event.y()) && this.search.isFocused()) {
+            this.suggestions.open();
+        }
+        return handled;
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        return this.suggestions != null && this.suggestions.scroll(mouseX, mouseY, scrollY)
+                || super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    @Override
     public void tick() {
         if (!this.minecraft.isWindowActive()) {
             this.cancelListClick();
             this.actionKey = -1;
             this.setDragging(false);
+            if (this.suggestions != null) {
+                this.suggestions.close();
+            }
         }
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        return this.suggestions != null && this.suggestions.release(event.x(), event.y(), event.button())
+                || super.mouseReleased(event);
     }
 
     @Override
@@ -238,11 +282,15 @@ public final class HudProfilesScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        boolean overMenu = this.suggestions != null && this.suggestions.contains(mouseX, mouseY);
+        super.extractRenderState(graphics, overMenu ? -1 : mouseX, overMenu ? -1 : mouseY, partialTick);
         var renderer = graphics.textRenderer(GuiGraphicsExtractor.HoveredTextEffects.NONE);
         renderer.acceptScrollingWithDefaultCenter(this.heading, 6, this.width - 6, this.headerTop + 1, this.headerTop + 18);
         renderer.acceptScrollingWithDefaultCenter(this.notice == null ? this.hint : this.notice,
                 6, this.width - 6, this.headerTop + 18, this.headerTop + 32);
+        if (this.suggestions != null) {
+            this.suggestions.render(graphics, mouseX, mouseY);
+        }
     }
 
     void form(int rows) {
@@ -274,8 +322,8 @@ public final class HudProfilesScreen extends Screen {
         return this.addRenderableWidget(new HudProfileList(this.minecraft, this.width, 36, this.top(footerRows - 1) - 42));
     }
 
-    HudShareList shareList(int footerRows) {
-        return this.addRenderableWidget(new HudShareList(this.minecraft, this.width, 36, this.top(footerRows - 1) - 42));
+    HudShareList shareList(int footerRows, HudShareList.BrowseState state) {
+        return this.addRenderableWidget(new HudShareList(this.minecraft, this.width, 36, this.top(footerRows - 1) - 42, state));
     }
 
     Button button(int row, int column, int columns, Component label, Runnable action) {

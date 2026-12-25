@@ -68,7 +68,8 @@ final class HudProfileRules {
         }
         var edit = this.screen.button(2, 1, 3, text("edit"), () -> this.screen.open(new Editor(this.index, rules.get(this.index))::show));
         list.onDoubleClick(() -> edit);
-        this.screen.button(2, 2, 3, text("toggle"), this::toggle);
+        var toggle = this.screen.button(2, 2, 3, Component.empty(), this::toggle);
+        toggle.setTooltip(Tooltip.create(text("toggle_hint")));
         var up = this.screen.button(1, 0, 3, text("up"), () -> this.move(-1));
         var down = this.screen.button(1, 1, 3, text("down"), () -> this.move(1));
         this.screen.button(1, 2, 3, text("remove"), () -> this.screen.confirm(text("remove"),
@@ -77,6 +78,7 @@ final class HudProfileRules {
             this.index = index;
             up.active = index > 0;
             down.active = index + 1 < rules.size();
+            toggle.setMessage(text(rules.get(index).enabled() ? "rule_enabled" : "rule_disabled"));
         });
     }
 

@@ -135,7 +135,7 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
             Target match = members.stream().filter(member -> member.active).findFirst().orElse(null);
             this.active = match != null;
             this.expanded = this.active || members.stream().anyMatch(member -> member.editing);
-            this.titles = List.of(text(key, members.size()));
+            this.titles = List.of(text(key, Component.literal(Integer.toString(members.size())).withStyle(net.minecraft.ChatFormatting.GRAY)));
             this.details = text(key + ".hint");
             if (match == null) {
                 this.status = this.details;
@@ -169,8 +169,8 @@ final class ScaleTargetList extends ObjectSelectionList<ScaleTargetList.Target> 
             int left = this.getContentX();
             int top = this.getContentY();
             int height = this.getContentHeight();
+            ListStyle.background(graphics, left, top, this.getContentRight(), height, !this.members.isEmpty(), hovered, false);
             if (hovered) {
-                graphics.fill(left, top, this.getContentRight(), top + height, 0x32FFFFFF);
                 if (hoveredTarget != this) {
                     hoveredTarget = this;
                     tooltipTime = Util.getMillis() + 450;
